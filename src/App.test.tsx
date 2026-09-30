@@ -36,6 +36,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
 
 import App, { ExpandableText } from "./App";
+import type { Translation } from "./providerCatalog";
 import { SelectionFloat } from "./SelectionFloat";
 
 function mockWindowLabel(label: string) {
@@ -722,8 +723,8 @@ describe("App", () => {
       if (command === "get_enabled_providers") return Promise.resolve(["deepseek", "xiaomi"]);
       if (command === "get_provider_config") return Promise.resolve(null);
       if (command === "retranslate_model") return Promise.resolve({
-        source: "hello", requestId: 2, results: [
-          { providerId: "deepseek", model: "deepseek-chat", translation: "新译文", error: null },
+        source: "hello", requestId: 1, results: [
+          { providerId: "deepseek", model: "deepseek-chat", revision: 1, translation: "新译文", error: null },
           { providerId: "xiaomi", model: "mimo", translation: "原译文二", error: null },
         ],
       });
@@ -752,6 +753,55 @@ describe("App", () => {
     expect(secondHeader).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(secondHeader);
     expect(screen.getAllByText("原译文二").length).toBeGreaterThan(0);
+  });
+
+  it("refreshes completed models independently while other models are still translating", async () => {
+    const first = deferred<Translation>();
+    const second = deferred<Translation>();
+    invokeMock.mockImplementation((command: string, args?: { provider: string }) => {
+      if (command === "retranslate_model") return args?.provider === "deepseek" ? first.promise : second.promise;
+      return Promise.resolve(undefined);
+    });
+    render(<App />);
+    await waitFor(() => expect(listenMock).toHaveBeenCalledWith("translation-result", expect.any(Function)));
+    const resultHandler = listenMock.mock.calls.find(([name]) => name === "translation-result")![1];
+    const startedHandler = listenMock.mock.calls.find(([name]) => name === "translation-started")![1];
+    const rows: Translation["results"] = [
+      { providerId: "deepseek", model: "fast", revision: 0, translation: "先完成", error: null },
+      { providerId: "xiaomi", model: "ready", revision: 0, translation: null as string | null, error: "失败" as string | null },
+      { providerId: "moonshot", model: "slow", revision: 0, translation: null as string | null, error: null },
+    ];
+    const snapshot = { source: "hello", requestId: 10, results: rows };
+    act(() => resultHandler({ payload: snapshot }));
+    const fastButton = screen.getByRole("button", { name: "重新翻译 DeepSeek 的 fast" });
+    const readyButton = screen.getByRole("button", { name: "重新翻译 Xiaomi MiMo 的 ready" });
+    const slowButton = screen.getByRole("button", { name: "重新翻译 Moonshot 的 slow" });
+    expect(fastButton).toBeEnabled();
+    expect(readyButton).toBeEnabled();
+    expect(slowButton).toBeDisabled();
+    fireEvent.click(fastButton);
+    fireEvent.click(fastButton);
+    expect(fastButton).toBeDisabled();
+    expect(readyButton).toBeEnabled();
+    fireEvent.click(readyButton);
+    await waitFor(() => expect(invokeMock.mock.calls.filter(([command]) => command === "retranslate_model")).toHaveLength(2));
+    const refreshing = { ...snapshot, results: rows.map((row, index) => index < 2 ? { ...row, revision: 1, translation: null, error: null } : row) };
+    act(() => startedHandler({ payload: refreshing }));
+    expect(screen.queryByText("先完成")).not.toBeInTheDocument();
+    // Late original-batch snapshots cannot restore the old result or erase retries.
+    act(() => resultHandler({ payload: snapshot }));
+    expect(screen.queryByText("先完成")).not.toBeInTheDocument();
+    const slowFinished = { ...refreshing, results: refreshing.results.map((row, index) => index === 2 ? { ...row, translation: "慢模型完成" } : row) };
+    act(() => resultHandler({ payload: slowFinished }));
+    expect(slowButton).toBeEnabled();
+    expect(screen.getAllByText("慢模型完成").length).toBeGreaterThan(0);
+    const fastFinished = { ...slowFinished, results: slowFinished.results.map((row, index) => index === 0 ? { ...row, translation: "新译文" } : row) };
+    await act(async () => { first.resolve(fastFinished); });
+    expect(fastButton).toBeEnabled();
+    expect(readyButton).toBeDisabled();
+    await act(async () => { second.resolve({ ...fastFinished, results: fastFinished.results.map((row, index) => index === 1 ? { ...row, error: "重试失败" } : row) }); });
+    expect(readyButton).toBeEnabled();
+    expect(screen.getAllByText("新译文").length).toBeGreaterThan(0);
   });
 
   it("uses the model selected from the quick translation picker", async () => {

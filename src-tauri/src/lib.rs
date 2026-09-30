@@ -159,8 +159,32 @@ struct TranslationBatch {
 struct ProviderTranslation {
     provider_id: String,
     model: String,
+    revision: u64,
     translation: Option<String>,
     error: Option<String>,
+}
+
+impl TranslationBatch {
+    fn begin_model_refresh(&mut self, provider: &str, model: &str) -> Result<u64, String> {
+        let target = self.results.iter_mut().find(|result| result.provider_id == provider && result.model == model)
+            .ok_or("未找到要重新翻译的模型。")?;
+        if target.translation.is_none() && target.error.is_none() {
+            return Err("该模型正在翻译，请稍候。".into());
+        }
+        target.revision += 1;
+        target.translation = None;
+        target.error = None;
+        Ok(target.revision)
+    }
+
+    fn apply_model_result(&mut self, incoming: &ProviderTranslation) -> bool {
+        let Some(target) = self.results.iter_mut().find(|result| {
+            result.provider_id == incoming.provider_id && result.model == incoming.model
+                && result.revision == incoming.revision
+        }) else { return false; };
+        *target = incoming.clone();
+        true
+    }
 }
 
 type LatestTranslation = Mutex<Option<TranslationBatch>>;
@@ -1104,13 +1128,7 @@ fn publish_provider_result(
         let Some(batch) = latest.as_mut().filter(|batch| batch.request_id == request_id) else {
             return;
         };
-        if let Some(result) = batch.results.iter_mut().find(|result| {
-            result.provider_id == provider_result.provider_id
-                && result.model == provider_result.model
-        })
-        {
-            *result = provider_result.clone();
-        }
+        if !batch.apply_model_result(provider_result) { return; }
         batch.clone()
     };
     if let Err(error) = app.emit("translation-result", snapshot) {
@@ -1158,7 +1176,7 @@ async fn translate_and_display(
                     let models = match requested_model.as_ref() {
                         Some(model) if config.models.contains(model) => vec![model.clone()],
                         Some(model) => {
-                            errors.push(ProviderTranslation { provider_id: provider, model: model.clone(), translation: None, error: Some("所选模型未配置，请重新选择。".into()) });
+                            errors.push(ProviderTranslation { revision: 0, provider_id: provider, model: model.clone(), translation: None, error: Some("所选模型未配置，请重新选择。".into()) });
                             continue;
                         }
                         None => config.models.clone(),
@@ -1166,6 +1184,7 @@ async fn translate_and_display(
                     targets.extend(models.into_iter().map(|model| (provider.clone(), model, config.clone())));
                 }
                 Err(error) => errors.push(ProviderTranslation {
+                    revision: 0,
                     provider_id: provider, model: requested_model.clone().unwrap_or_default(),
                     translation: None, error: Some(error),
                 }),
@@ -1174,6 +1193,7 @@ async fn translate_and_display(
         (targets, errors)
     }).await.map_err(|error| error.to_string())?;
     initial_results.extend(targets.iter().map(|(provider, model, _)| ProviderTranslation {
+        revision: 0,
         provider_id: provider.clone(), model: model.clone(), translation: None, error: None,
     }));
     let pending_result = TranslationBatch { source: source.clone(), request_id, results: initial_results };
@@ -1223,6 +1243,7 @@ async fn translate_and_display(
             ).await {
                 Ok(result) => result,
                 Err(error) => ProviderTranslation {
+                    revision: 0,
                     provider_id: provider, model, translation: None, error: Some(error),
                 },
             };
@@ -1232,39 +1253,24 @@ async fn translate_and_display(
         app.state::<translation_runtime::TranslationRuntime>().track(request_id, task.abort_handle());
         pending.push((identity, task));
     }
-    // Retain per-provider configuration errors alongside completed requests.
-    let mut results: Vec<_> = pending_result.results.into_iter().filter(|result| result.error.is_some()).collect();
     for ((provider, model), task) in pending {
         match task.await {
-            Ok(Ok(result)) => results.push(result),
+            Ok(Ok(_)) => {},
             Ok(Err(error)) => {
-                let result = ProviderTranslation { provider_id: provider, model, translation: None, error: Some(error) };
+                let result = ProviderTranslation { revision: 0, provider_id: provider, model, translation: None, error: Some(error) };
                 publish_provider_result(&app, request_id, &result);
-                results.push(result);
             },
             Err(error) if error.is_cancelled() => return Err("翻译已被更新的请求替代。".into()),
             Err(error) => {
-                let result = ProviderTranslation { provider_id: provider, model, translation: None, error: Some(format!("翻译任务失败：{error}")) };
+                let result = ProviderTranslation { revision: 0, provider_id: provider, model, translation: None, error: Some(format!("翻译任务失败：{error}")) };
                 publish_provider_result(&app, request_id, &result);
-                results.push(result);
             },
         }
     }
-    let result = TranslationBatch { source, request_id, results };
-    let is_current = {
-        let latest = app.state::<LatestTranslation>();
-        let mut latest = latest.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if latest.as_ref().is_some_and(|batch| batch.request_id == request_id) {
-            *latest = Some(result.clone());
-            true
-        } else {
-            false
-        }
-    };
-    if is_current {
-        app.emit("translation-result", &result).map_err(|error| error.to_string())?;
-    }
-    Ok(result)
+    // Individual refreshes share this batch. Never overwrite their newer results
+    // with the original requests' final aggregate.
+    get_latest_translation(app).filter(|batch| batch.request_id == request_id)
+        .ok_or_else(|| "翻译已被更新的请求替代。".into())
 }
 
 #[tauri::command]
@@ -1286,42 +1292,44 @@ async fn retranslate_model(app: AppHandle, request_id: u64, provider: String, mo
     if !config.models.contains(&model) {
         return Err("所选模型未配置，请重新选择。".into());
     }
-    let new_request_id = next_translation_request_id();
     let pending = {
         let latest = app.state::<LatestTranslation>();
         let mut latest = latest.lock().unwrap_or_else(|error| error.into_inner());
         let batch = latest.as_ref().filter(|batch| batch.request_id == request_id)
             .ok_or("翻译结果已更新，请重试。")?;
         let mut pending = batch.clone();
-        let target = pending.results.iter_mut().find(|result| result.provider_id == provider && result.model == model)
-            .ok_or("未找到要重新翻译的模型。")?;
-        target.translation = None;
-        target.error = None;
-        pending.request_id = new_request_id;
-        if !app.state::<translation_runtime::TranslationRuntime>().begin(new_request_id) {
-            return Err("翻译已被更新的请求替代。".into());
-        }
+        pending.begin_model_refresh(&provider, &model)?;
         *latest = Some(pending.clone());
         pending
     };
     app.emit("translation-started", &pending).map_err(|error| error.to_string())?;
+    let revision = pending.results.iter().find(|result| result.provider_id == provider && result.model == model)
+        .expect("refresh target exists").revision;
     let source = pending.source.clone();
     let preferences = current_preferences(&app);
     let permits = app.state::<translation_runtime::TranslationRuntime>().permits.clone();
+    let identity = (provider.clone(), model.clone());
     let task = tokio::spawn(async move {
         let _permit = permits.acquire_owned().await.map_err(|error| error.to_string())?;
-        Ok::<_, String>(request_translation_with_config(provider.clone(), model.clone(), source, preferences, config).await
-            .unwrap_or_else(|error| ProviderTranslation { provider_id: provider, model, translation: None, error: Some(error) }))
+        let mut result = request_translation_with_config(provider.clone(), model.clone(), source, preferences, config).await
+            .unwrap_or_else(|error| ProviderTranslation { revision: 0, provider_id: provider, model, translation: None, error: Some(error) });
+        result.revision = revision;
+        Ok::<_, String>(result)
     });
-    app.state::<translation_runtime::TranslationRuntime>().track(new_request_id, task.abort_handle());
+    app.state::<translation_runtime::TranslationRuntime>().track(request_id, task.abort_handle());
     let translated = match task.await {
         Ok(Ok(result)) => result,
-        Ok(Err(error)) => return Err(error),
+        Ok(Err(error)) => ProviderTranslation {
+            revision, provider_id: identity.0, model: identity.1, translation: None, error: Some(error),
+        },
         Err(error) if error.is_cancelled() => return Err("翻译已被更新的请求替代。".into()),
-        Err(error) => return Err(format!("翻译任务失败：{error}")),
+        Err(error) => ProviderTranslation {
+            revision, provider_id: identity.0, model: identity.1, translation: None,
+            error: Some(format!("翻译任务失败：{error}")),
+        },
     };
-    publish_provider_result(&app, new_request_id, &translated);
-    get_latest_translation(app).filter(|batch| batch.request_id == new_request_id)
+    publish_provider_result(&app, request_id, &translated);
+    get_latest_translation(app).filter(|batch| batch.request_id == request_id)
         .ok_or_else(|| "翻译已被更新的请求替代。".into())
 }
 

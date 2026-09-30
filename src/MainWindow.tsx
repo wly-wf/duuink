@@ -24,7 +24,8 @@ export function MainWindow() {
   const [quickTranslateProviderId, setQuickTranslateProviderId] = useState<ProviderId>(DEFAULT_PROVIDER_ID);
   const [quickTranslateModelName, setQuickTranslateModelName] = useState(SETTINGS_PROVIDERS[0].model);
   const [loading, setLoading] = useState(false);
-  const [refreshingResultKey, setRefreshingResultKey] = useState<string | null>(null);
+  const [refreshingResultKeys, setRefreshingResultKeys] = useState<string[]>([]);
+  const refreshingRequests = useRef(new Set<string>());
   const [expandedProviderIds, setExpandedProviderIds] = useState<string[]>([DEFAULT_PROVIDER_ID]);
   const [showQuickTranslate, setShowQuickTranslate] = useState(false);
   const [notice, setNotice] = useState("");
@@ -34,7 +35,6 @@ export function MainWindow() {
   const snapshotRef = useRef<Translation | null>(null);
   const displayedRequestId = useRef<number | undefined>(undefined);
   const latestTranslationAttempt = useRef(0);
-  const preserveExpandedOnRefresh = useRef(false);
   const { beginWindowDrag, finishWindowDrag } = useWindowDrag();
   const providerOrderRef = useRef(providerOrder);
   const activationGraceUntilRef = useRef(0);
@@ -127,8 +127,7 @@ export function MainWindow() {
     if (orderedSnapshot.results[0]?.model) setActiveProviderModel(orderedSnapshot.results[0].model);
     setResult(orderedSnapshot);
     if (isNewRequest) {
-      if (!preserveExpandedOnRefresh.current) setExpandedProviderIds(orderedSnapshot.results.map(translationResultKey));
-      preserveExpandedOnRefresh.current = false;
+      setExpandedProviderIds(orderedSnapshot.results.map(translationResultKey));
       setShowQuickTranslate(false);
       displayedRequestId.current = snapshot.requestId;
     }
@@ -281,19 +280,23 @@ export function MainWindow() {
   }
 
   async function refreshModel(providerId: ProviderId, model: string) {
-    if (!result?.requestId || loading || refreshingResultKey) return;
+    if (!result?.requestId) return;
+    const requestId = result.requestId;
     const resultKey = translationResultKey({ providerId, model });
-    setRefreshingResultKey(resultKey);
-    preserveExpandedOnRefresh.current = true;
+    const refreshKey = `${requestId}:${resultKey}`;
+    const target = result.results.find((item) => translationResultKey(item) === resultKey);
+    if (!target || (!target.translation && !target.error) || refreshingRequests.current.has(refreshKey)) return;
+    refreshingRequests.current.add(refreshKey);
+    setRefreshingResultKeys([...refreshingRequests.current]);
     setNotice("");
     try {
-      const translated = await nativeInvoke<Translation>("retranslate_model", { requestId: result.requestId, provider: providerId, model });
+      const translated = await nativeInvoke<Translation>("retranslate_model", { requestId, provider: providerId, model });
       applyTranslationSnapshot(translated);
     } catch (error) {
-      preserveExpandedOnRefresh.current = false;
-      if (!String(error).includes("已被更新的请求替代")) setNotice(String(error));
+      if (latestRequestId.current === requestId && !String(error).includes("已被更新的请求替代")) setNotice(String(error));
     } finally {
-      setRefreshingResultKey(null);
+      refreshingRequests.current.delete(refreshKey);
+      setRefreshingResultKeys([...refreshingRequests.current]);
     }
   }
 
@@ -372,7 +375,7 @@ export function MainWindow() {
                   <ProviderIcon provider={provider} />
                   <span className="provider-heading"><strong>{provider.model}/{provider.vendor}</strong></span>
                 </button>
-                <button className="provider-refresh-button" type="button" onClick={() => void refreshModel(providerResult.providerId, providerResult.model)} disabled={loading || Boolean(refreshingResultKey)} aria-label={`重新翻译 ${provider.vendor} 的 ${provider.model}`} title="重新翻译"><ModelRefreshIcon /></button>
+                <button className="provider-refresh-button" type="button" onClick={() => void refreshModel(providerResult.providerId, providerResult.model)} disabled={(!providerResult.translation && !providerResult.error) || refreshingResultKeys.includes(`${result.requestId}:${resultKey}`)} aria-label={`重新翻译 ${provider.vendor} 的 ${provider.model}`} title="重新翻译"><ModelRefreshIcon /></button>
                 <button className="provider-collapse-button" type="button" onClick={() => setExpandedProviderIds((ids) => isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey])} aria-label={`${isOpen ? "收起" : "展开"} ${provider.vendor} 的 ${provider.model}`} aria-expanded={isOpen}><Icon name="chevron" /></button>
               </div>
               {isOpen && <div className="provider-body" aria-busy={!providerResult.translation && !providerResult.error && loading}>

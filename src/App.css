@@ -607,7 +607,16 @@ textarea:focus, input:focus { outline: 2px solid var(--theme-primary-focus); out
 .about-link-action:focus-visible { outline: 2px solid var(--theme-primary-focus); outline-offset: 2px; }
 .about-licenses { margin-top: 14px; padding: 14px 18px; background: #fafbfc; border-radius: 16px; }
 .about-licenses summary { cursor: pointer; color: #4b5966; font-size: 13px; font-weight: 650; }
-.about-licenses pre { max-height: 220px; margin: 12px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: #66737f; font-family: inherit; font-size: 11px; line-height: 1.5; }
+.about-license-content { max-height: 220px; margin: 12px 0 0; padding-right: 10px; overflow: auto; overflow-wrap: anywhere; color: #66737f; font-size: 11px; line-height: 1.6; }
+.about-license-content:focus-visible { outline: 2px solid var(--theme-primary-focus); outline-offset: 3px; border-radius: 4px; }
+.about-license-section + .about-license-section { margin-top: 20px; padding-top: 16px; border-top: 1px solid #e2e5e5; }
+.about-license-content h3 { margin: 0 0 10px; color: #4b5966; font-size: 12px; font-weight: 650; }
+.about-license-content h4 { margin: 12px 0 8px; color: inherit; font-size: 11px; font-weight: 650; }
+.about-license-content p { margin: 0 0 12px; }
+.about-license-content ul { margin: 0 0 12px; padding-left: 18px; }
+.about-license-content li + li { margin-top: 5px; }
+.about-license-content code { padding: 1px 4px; background: #edf0f3; border-radius: 4px; font-family: Consolas, monospace; font-size: .95em; }
+.about-license-section > :last-child { margin-bottom: 0; }
 
 @media (max-width: 1100px) {
   .settings-shell-providers { grid-template-columns: 190px 252px minmax(0, 1fr); }

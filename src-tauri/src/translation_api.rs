@@ -80,6 +80,7 @@ pub(crate) async fn request_translation_with_config(
         if !status.is_success() {
             let detail = error_detail(response).await;
             return Ok(ProviderTranslation {
+            revision: 0,
                 provider_id: provider,
                 model,
                 translation: None,
@@ -90,6 +91,7 @@ pub(crate) async fn request_translation_with_config(
             Ok(payload) => payload,
             Err(error) => {
                 return Ok(ProviderTranslation {
+                    revision: 0,
                     provider_id: provider,
                     model,
                     translation: None,
@@ -108,6 +110,7 @@ pub(crate) async fn request_translation_with_config(
             continue;
         }
         return Ok(ProviderTranslation {
+            revision: 0,
             provider_id: provider,
             model,
             error: None,

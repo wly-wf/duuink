@@ -571,3 +571,34 @@ fn provider_order_sorts_matches_and_stably_appends_unlisted_providers() {
         vec!["openai", "deepseek", "xiaomi", "qwen"]
     );
 }
+
+#[test]
+fn model_refresh_preserves_in_flight_results_and_rejects_old_revisions() {
+    let row = |provider: &str, text: Option<&str>| ProviderTranslation {
+        provider_id: provider.into(), model: "same-model".into(), revision: 0,
+        translation: text.map(str::to_string), error: None,
+    };
+    let mut batch = TranslationBatch {
+        source: "hello".into(), request_id: 42,
+        results: vec![row("fast", Some("old")), row("ready", Some("ready")), row("slow", None)],
+    };
+    assert_eq!(batch.begin_model_refresh("fast", "same-model").unwrap(), 1);
+    assert_eq!(batch.request_id, 42);
+    assert!(batch.begin_model_refresh("fast", "same-model").is_err());
+    assert!(batch.begin_model_refresh("slow", "same-model").is_err());
+    assert_eq!(batch.begin_model_refresh("ready", "same-model").unwrap(), 1);
+    assert!(!batch.apply_model_result(&row("fast", Some("late old result"))));
+    assert!(batch.apply_model_result(&row("slow", Some("slow completed"))));
+    let mut refreshed = row("fast", Some("new"));
+    refreshed.revision = 1;
+    assert!(batch.apply_model_result(&refreshed));
+    assert_eq!(batch.results[0].translation.as_deref(), Some("new"));
+    assert_eq!(batch.results[2].translation.as_deref(), Some("slow completed"));
+    assert_eq!(batch.begin_model_refresh("fast", "same-model").unwrap(), 2);
+    assert!(!batch.apply_model_result(&refreshed));
+    refreshed.revision = 2;
+    refreshed.translation = None;
+    refreshed.error = Some("retry failed".into());
+    assert!(batch.apply_model_result(&refreshed));
+    assert_eq!(batch.begin_model_refresh("fast", "same-model").unwrap(), 3);
+}

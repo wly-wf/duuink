@@ -11,6 +11,20 @@ import { type SettingsPage, type SettingsProvider, type ProviderDraft, type Prov
 import { ProviderIcon, ModelPicker, InlineSelect, SegmentedControl, AccentColorPicker, FontSizeStepper, preferenceNoticeMessage, Icon, SearchIcon, ModelAddIcon, ModelRefreshIcon, DeleteIcon, AvailableModelsDialog, SettingsNavIcon, AboutIcon, ApiKeyInput, useDialogLifecycle } from "./sharedUI";
 import { useWindowDrag } from "./useWindowDrag";
 
+// Render the local notices as document blocks; prose reflows with window width.
+function LegalNotice({ text }: { text: string }) {
+  const blocks = text.replace(/\r\n?/g, "\n").trim().split(/\n{2,}/);
+  const inline = (value: string) => value.split(/(`[^`]+`)/g).map((part, index) =>
+    part.startsWith("`") ? <code key={index}>{part.slice(1, -1)}</code> : part);
+  return <>{blocks.map((block, index) => {
+    if (block.startsWith("# ")) return <h3 key={index}>{block.slice(2)}</h3>;
+    if (block === "MIT License") return <h4 key={index}>{block}</h4>;
+    if (block.startsWith("- ")) return <ul key={index}>{block.split("\n").map((item, itemIndex) =>
+      <li key={itemIndex}>{inline(item.replace(/^- /, ""))}</li>)}</ul>;
+    return <p key={index}>{inline(block.replace(/\n/g, " "))}</p>;
+  })}</>;
+}
+
 export function SettingsWindow() {
   const { beginWindowDrag } = useWindowDrag();
   useEffect(() => {
@@ -876,7 +890,10 @@ export function SettingsWindow() {
       </div>
       <details className="about-licenses">
         <summary>开源许可与第三方声明</summary>
-        <pre>{projectLicense}{"\n\n"}{providerNotices}</pre>
+        <div className="about-license-content" role="region" aria-label="开源许可与第三方声明正文" tabIndex={0}>
+          <section className="about-license-section"><h3>项目许可证</h3><LegalNotice text={projectLicense} /></section>
+          <section className="about-license-section"><LegalNotice text={providerNotices} /></section>
+        </div>
       </details>
     </div>;
   }

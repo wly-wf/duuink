@@ -8,7 +8,7 @@ import xiaomiMimoIcon from "./assets/providers/xiaomi-mimo.svg";
 import zhipuIcon from "./assets/providers/zhipu.svg";
 
 export type SettingsPage = "providers" | "generic" | "preferences" | "proxy" | "about";
-export type ProviderTranslationResult = { providerId: ProviderId; model: string; translation?: string | null; error?: string | null };
+export type ProviderTranslationResult = { providerId: ProviderId; model: string; revision?: number; translation?: string | null; error?: string | null };
 export type Translation = { source: string; results: ProviderTranslationResult[]; requestId?: number };
 export type TranslationError = { requestId: number; message: string };
 export type ActiveProviderChanged = { providerId: ProviderId; model: string };
