@@ -264,10 +264,14 @@ export function ExpandableText({ text, kind, textClassName = "" }: { text: strin
     resizeObserver?.observe(element);
     resizeObserver?.observe(measurement);
     window.addEventListener("resize", measure);
+    document.fonts?.addEventListener("loadingdone", measure);
+    window.addEventListener("translation-fonts-changed", measure);
     return () => {
       window.cancelAnimationFrame(frame);
       resizeObserver?.disconnect();
       window.removeEventListener("resize", measure);
+      document.fonts?.removeEventListener("loadingdone", measure);
+      window.removeEventListener("translation-fonts-changed", measure);
     };
   }, [expanded, text]);
 

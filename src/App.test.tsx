@@ -178,6 +178,11 @@ describe("App", () => {
     mockWindowLabel("settings");
     render(<App />);
 
+    expect(screen.getByRole("heading", { name: "偏好设置" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "偏好设置" })).toHaveClass("is-active");
+    expect(screen.queryByLabelText("API Key")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
+
     expect(screen.getByRole("heading", { name: "厂商接口配置" })).toBeInTheDocument();
     expect(screen.getAllByText("DeepSeek").length).toBeGreaterThan(0);
     const settingsNav = screen.getByRole("navigation", { name: "设置分类" });
@@ -345,6 +350,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     const { container } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     await waitFor(() => expect(container.querySelectorAll(".provider-list-status-dot.is-enabled")).toHaveLength(2));
     expect(container.querySelectorAll(".provider-list-status-dot:not(.is-enabled)")).toHaveLength(3);
@@ -362,6 +368,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     const providerList = screen.getByRole("navigation", { name: "供应商列表" });
     const deepSeekRow = await within(providerList).findByRole("button", { name: /DeepSeek/ });
@@ -388,6 +395,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     fireEvent.click(screen.getByRole("button", { name: /Xiaomi MiMo/ }));
     fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "mimo-key" } });
@@ -423,6 +431,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     const enabledSwitch = screen.getByRole("checkbox", { name: "启用此翻译模型" });
     await waitFor(() => expect(enabledSwitch).toBeChecked());
@@ -443,6 +452,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     await waitFor(() => expect(screen.getByLabelText("API 地址")).toHaveValue("https://api.deepseek.com"));
     expect(screen.queryByRole("button", { name: "保存配置" })).not.toBeInTheDocument();
@@ -470,6 +480,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(invokeMock.mock.calls.filter(([command]) => command === "get_provider_config")).toHaveLength(1);
@@ -490,6 +501,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     const name = await screen.findByText("deepseek-flash");
     expect(name).toHaveClass("model-name");
@@ -526,6 +538,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     const customProvider = await screen.findByRole("button", { name: /魔搭社区/ });
     const builtInContextMenuEvent = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 100 });
@@ -556,6 +569,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     await waitFor(() => expect(screen.getByLabelText("API Key")).toHaveValue("saved-key"));
     fireEvent.click(screen.getByRole("button", { name: "获取" }));
@@ -617,6 +631,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     const { container } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     fireEvent.click(screen.getByRole("button", { name: /阿里云百炼/ }));
     fireEvent.click(screen.getByRole("button", { name: "获取" }));
@@ -645,6 +660,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     await waitFor(() => expect(screen.getByLabelText("API Key")).toHaveValue("saved-key"));
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
@@ -677,6 +693,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
     const deepseekTestDialog = await screen.findByRole("dialog", { name: "请选择要检测的模型" });
@@ -706,6 +723,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     fireEvent.click(screen.getByRole("button", { name: "获取" }));
     fireEvent.click(screen.getByRole("button", { name: /Xiaomi MiMo/ }));
@@ -978,6 +996,53 @@ describe("App", () => {
     await waitFor(() => expect(document.documentElement.style.getPropertyValue("--translation-font-size")).toBe("20px"));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("set_user_preference", { preference: "translationFontSize", value: 20 }));
     expect(invokeMock).toHaveBeenCalledWith("set_user_preference", { preference: "accentColor", value: "purple" });
+  });
+
+  it("selects only installed fonts, with independent source and translation choices", async () => {
+    mockWindowLabel("settings");
+    const sourceId = "system-3000000000000001";
+    const translationId = "system-3000000000000002";
+    invokeMock.mockImplementation((command: string, args?: Record<string, unknown>) => {
+      if (command === "get_system_fonts") return Promise.resolve([{ id: sourceId, name: "Microsoft YaHei" }, { id: translationId, name: "Arial" }]);
+      if (command === "resolve_system_font") return Promise.resolve(args?.id === sourceId ? "Microsoft YaHei" : "Arial");
+      if (command === "get_preferences") return Promise.resolve({ sourceFont: null, translationFont: null });
+      if (command === "set_user_preference") return Promise.resolve({ [String(args?.preference)]: args?.value });
+      return Promise.resolve(undefined);
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
+    const source = screen.getByRole("button", { name: "选择原文字体" });
+    const translation = screen.getByRole("button", { name: "选择译文字体" });
+    fireEvent.click(source);
+    const fontPage = screen.getByRole("dialog", { name: "选择原文字体" });
+    expect(screen.queryByRole("button", { name: "导入字体" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("导入字体文件")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "使用默认字体" })).toHaveAttribute("aria-pressed", "true");
+    const systemOption = await within(fontPage).findByRole("button", { name: "使用Microsoft YaHei" });
+    expect(systemOption.querySelector(".font-picker-icon")).toHaveStyle({ fontFamily: '"Microsoft YaHei"' });
+    expect(fontPage.querySelector("small")).not.toBeInTheDocument();
+    expect(fontPage.querySelector(".font-picker-check")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "搜索字体" }), { target: { value: "yahei" } });
+    expect(within(fontPage).queryByRole("button", { name: "使用Arial" })).not.toBeInTheDocument();
+    expect(within(fontPage).getByRole("button", { name: "使用默认字体" })).toBeInTheDocument();
+    fireEvent.click(systemOption);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("set_user_preference", { preference: "sourceFont", value: sourceId }));
+    expect(source).toHaveTextContent("Microsoft YaHei");
+    expect(translation).toHaveTextContent("默认字体");
+    fireEvent.click(translation);
+    fireEvent.click(screen.getByRole("button", { name: "使用Arial" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("set_user_preference", { preference: "translationFont", value: translationId }));
+    fireEvent.click(source);
+    expect(screen.getByRole("button", { name: "使用Microsoft YaHei" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "使用默认字体" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("set_user_preference", { preference: "sourceFont", value: null }));
+    expect(translation).toHaveTextContent("Arial");
+    fireEvent.click(translation);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(translation).toHaveTextContent("Arial");
+    expect(screen.getByRole("spinbutton", { name: "原文字号" })).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton", { name: "译文字号" })).toBeInTheDocument();
   });
 
   it("adjusts font sizes between 10px and 20px with keyboard and arrow buttons", async () => {

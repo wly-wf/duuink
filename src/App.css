@@ -688,3 +688,28 @@ textarea:focus, input:focus { outline: 2px solid var(--theme-primary-focus); out
   .font-size-stepper { align-self: flex-start; }
   .proxy-form-row, .proxy-test-url { grid-template-columns: 1fr; gap: 6px; }
 }
+
+/* Font overrides apply only to source/translation content, keeping app UI intact. */
+.source, .quick-translate-page textarea { font-family: var(--source-custom-font, var(--chinese-content-font)), var(--chinese-content-font); }
+.quick-translate-page textarea.is-english { font-family: var(--source-custom-font, var(--english-content-font)), var(--english-content-font); }
+.translation { font-family: var(--translation-custom-font, var(--chinese-content-font)), var(--chinese-content-font); }
+.translation-english { font-family: var(--translation-custom-font, var(--english-content-font)), var(--english-content-font); }
+.font-settings-hint { margin: 5px 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.font-family-setting-row .default-quick-model-control { flex-direction: column; align-items: flex-end; }
+.font-family-preview { margin: 0 0 4px; color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.5; text-align: right; overflow-wrap: anywhere; }
+.font-family-preview-source { font-family: var(--source-custom-font, var(--chinese-content-font)), var(--chinese-content-font); }
+.font-family-preview-translation { font-family: var(--translation-custom-font, var(--chinese-content-font)), var(--chinese-content-font); }
+
+.font-picker-icon { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; color: var(--theme-primary-strong); background: var(--theme-primary-soft-hover); border-radius: 8px; font-size: 13px; font-weight: 600; }
+.font-picker-trigger .model-picker-value { min-width: 0; }
+.font-picker-page { width: min(520px, calc(100vw - 48px)); height: min(460px, calc(100vh - 48px)); }
+.font-picker-list { min-height: 0; gap: 2px; }
+.font-picker-option { width: 100%; min-height: 42px; display: flex; align-items: center; gap: 12px; padding: 6px 12px; color: var(--ink); background: transparent; border: 1px solid transparent; border-radius: 10px; text-align: left; }
+.font-picker-option:hover, .font-picker-option.is-selected { background: var(--theme-primary-soft-hover); }
+.font-picker-option:focus-visible { outline: 2px solid var(--theme-primary-focus); outline-offset: -2px; }
+.font-picker-option-copy { min-width: 0; display: grid; gap: 3px; }
+.font-picker-option-copy strong { overflow-wrap: anywhere; font-size: 13px; font-weight: 550; }
+.font-picker-option-copy small { color: var(--muted); font-size: 11px; }
+
+.font-picker-search { padding: 12px 20px 4px; }
+.font-picker-search input { width: 100%; min-height: 36px; margin: 0; padding: 7px 10px; color: var(--ink); background: var(--canvas); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }

@@ -1,3 +1,4 @@
+import { loadSystemFont, validFontId } from "./systemFonts";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -17,6 +18,8 @@ type UserPreferences = {
   accentColor: AccentColor;
   sourceFontSize: number;
   translationFontSize: number;
+  sourceFont: string | null;
+  translationFont: string | null;
   proxyMode: ProxyMode;
   proxyUrl: string;
   proxyType: ProxyType;
@@ -37,6 +40,8 @@ const DEFAULT_USER_PREFERENCES: UserPreferences = {
   accentColor: "blue",
   sourceFontSize: 14,
   translationFontSize: 16,
+  sourceFont: null,
+  translationFont: null,
   proxyMode: "disabled",
   proxyUrl: "",
   proxyType: "http",
@@ -57,6 +62,7 @@ function initialUserPreferences() {
     return normalizePreferences({
       themeMode: stored.themeMode, accentColor: stored.accentColor,
       sourceFontSize: stored.sourceFontSize, translationFontSize: stored.translationFontSize,
+      sourceFont: stored.sourceFont, translationFont: stored.translationFont,
     }, DEFAULT_USER_PREFERENCES);
   } catch {
     return DEFAULT_USER_PREFERENCES;
@@ -67,7 +73,8 @@ function appearanceMatches(a: UserPreferences, b: UserPreferences) {
   return a.themeMode === b.themeMode
     && a.accentColor === b.accentColor
     && a.sourceFontSize === b.sourceFontSize
-    && a.translationFontSize === b.translationFontSize;
+    && a.translationFontSize === b.translationFontSize
+    && a.sourceFont === b.sourceFont && a.translationFont === b.translationFont;
 }
 export const isTauriDesktop = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -95,6 +102,11 @@ function normalizePreferences(stored: unknown, base: UserPreferences): UserPrefe
       if (typeof value === "number" && Number.isFinite(value)) next[key] = clampFontSize(value, FONT_SIZE_LIMITS);
       continue;
     }
+    if (key === "sourceFont" || key === "translationFont") {
+      if (value === null || validFontId(value)) next[key] = value;
+      else if (typeof value === "string" && /^[0-9a-f]{16}$/.test(value)) next[key] = null;
+      continue;
+    }
     if (key === "providerOrder") {
       if (Array.isArray(value) && value.every((id) => typeof id === "string")) next.providerOrder = [...new Set<string>(value)];
       continue;
@@ -117,6 +129,7 @@ export async function nativeInvoke<T>(command: string, args?: Record<string, unk
 
 export function useUserPreferences() {
   const [preferences, setPreferences] = useState<UserPreferences>(initialUserPreferences);
+  const [fontError, setFontError] = useState("");
   const [preferencesError, setPreferencesError] = useState("");
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
   const saveErrors = useRef(new Map<keyof UserPreferences, string>());
@@ -197,6 +210,8 @@ export function useUserPreferences() {
           accentColor: preferences.accentColor,
           sourceFontSize: preferences.sourceFontSize,
           translationFontSize: preferences.translationFontSize,
+          sourceFont: preferences.sourceFont,
+          translationFont: preferences.translationFont,
         }));
       } catch {
         // WebView storage can be unavailable during shutdown; preferences are
@@ -206,7 +221,30 @@ export function useUserPreferences() {
     applyAppearance();
     if (preferences.themeMode === "system") systemTheme?.addEventListener("change", applyAppearance);
     return () => systemTheme?.removeEventListener("change", applyAppearance);
-  }, [preferences.themeMode, preferences.accentColor, preferences.sourceFontSize, preferences.translationFontSize]);
+  }, [preferences.themeMode, preferences.accentColor, preferences.sourceFontSize, preferences.translationFontSize, preferences.sourceFont, preferences.translationFont]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setFontError("");
+    const applyFont = async (kind: "source" | "translation", id: string | null) => {
+      const property = `--${kind}-custom-font`;
+      document.documentElement.style.removeProperty(property);
+      window.dispatchEvent(new Event("translation-fonts-changed"));
+      if (!id || !isTauriDesktop()) return;
+      try {
+        const family = await loadSystemFont(id);
+        if (!cancelled) {
+          document.documentElement.style.setProperty(property, family);
+          window.dispatchEvent(new Event("translation-fonts-changed"));
+        }
+      } catch {
+        if (!cancelled) setFontError("所选字体加载失败，已使用默认字体；请重新选择系统字体或默认字体。");
+      }
+    };
+    void applyFont("source", preferences.sourceFont);
+    void applyFont("translation", preferences.translationFont);
+    return () => { cancelled = true; };
+  }, [preferences.sourceFont, preferences.translationFont]);
 
   function flushPreferenceUpdates() {
     for (const { timer, commit } of deferredPreferences.current.values()) {
@@ -272,6 +310,9 @@ export function useUserPreferences() {
     accentColor: preferences.accentColor,
     sourceFontSize: preferences.sourceFontSize,
     translationFontSize: preferences.translationFontSize,
+    sourceFont: preferences.sourceFont,
+    translationFont: preferences.translationFont,
+    fontError,
     proxyMode: preferences.proxyMode,
     proxyUrl: preferences.proxyUrl,
     proxyType: preferences.proxyType,
@@ -288,6 +329,8 @@ export function useUserPreferences() {
     setQuickTranslateModel: (value: string | null) => updatePreference("quickTranslateModel", value),
     setThemeMode: (value: ThemeMode) => updatePreference("themeMode", value),
     setAccentColor: (value: AccentColor) => updatePreference("accentColor", value),
+    setSourceFont: (value: string | null) => updatePreference("sourceFont", value),
+    setTranslationFont: (value: string | null) => updatePreference("translationFont", value),
     setSourceFontSize: (value: number) => updatePreference("sourceFontSize", value),
     setTranslationFontSize: (value: number) => updatePreference("translationFontSize", value),
     setProxyMode: (value: ProxyMode) => updatePreference("proxyMode", value),

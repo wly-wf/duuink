@@ -42,6 +42,7 @@ it("adds a new provider from its creation event without replacing the existing p
     return multiProviderMock(command, args);
   });
   render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "供应商" }));
   await screen.findByRole("button", { name: /Alpha/ });
   const handler = mocks.listen.mock.calls.find(([name]) => name === "provider-config-created")![1];
   await act(async () => handler({ payload: customB }));
@@ -62,6 +63,7 @@ it("loads disabled legacy and multiple custom providers, saving and deleting onl
   mocks.label = "settings";
   mocks.invoke.mockImplementation(multiProviderMock);
   render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "供应商" }));
   await screen.findByRole("button", { name: /Alpha/ });
   expect(screen.getByRole("button", { name: /Beta/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Legacy/ })).toBeInTheDocument();
@@ -109,6 +111,7 @@ function setup(label = "settings") {
     return Promise.resolve(undefined);
   });
   render(<App />);
+  if (label === "settings") fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 }
 it("does not subscribe routine saves to navigation or draft replacement", async () => {
   setup();
@@ -270,4 +273,70 @@ it("rejects flush after a failed save and recovers after that field is saved", a
   await act(async () => { await result.current.flushPreferenceUpdates(); });
   expect(result.current.proxyHost).toBe("proxy.example.com");
   expect(result.current.preferencesError).toBe("");
+});
+
+it("keeps font choices independent, syncs windows and ignores a superseded font load", async () => {
+  const originalFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+  let resolveSlow!: (data: string) => void;
+  const slow = new Promise<string>((resolve) => { resolveSlow = resolve; });
+  vi.stubGlobal("FontFace", class { load() { return Promise.resolve(this); } });
+  Object.defineProperty(document, "fonts", { configurable: true, value: { add: vi.fn() } });
+  const sourceId = "system-1000000000000001";
+  const newSourceId = "system-1000000000000002";
+  const translationId = "system-1000000000000003";
+  mocks.label = "main";
+  mocks.invoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+    if (command === "get_preferences") return Promise.resolve({ sourceFont: sourceId, translationFont: translationId });
+    if (command === "resolve_system_font") return args?.id === sourceId ? slow : Promise.resolve(String(args?.id));
+    if (command === "set_user_preference") return Promise.resolve({ [String(args?.preference)]: args?.value });
+    return Promise.resolve(undefined);
+  });
+  try {
+    const { result } = renderHook(() => useUserPreferences());
+    await waitFor(() => expect(result.current.translationFont).toBe(translationId));
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--translation-custom-font")).toContain(translationId));
+    const handler = mocks.listen.mock.calls.find(([name]) => name === "preferences-changed")![1];
+    act(() => handler({ payload: { sourceFont: newSourceId } }));
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--source-custom-font")).toContain(newSourceId));
+    await act(async () => { resolveSlow(sourceId); });
+    expect(document.documentElement.style.getPropertyValue("--source-custom-font")).toContain(newSourceId);
+    act(() => result.current.setSourceFont(null));
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("set_user_preference", { preference: "sourceFont", value: null }));
+    expect(document.documentElement.style.getPropertyValue("--source-custom-font")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--translation-custom-font")).toContain(translationId);
+  } finally {
+    cleanup(); vi.unstubAllGlobals();
+    if (originalFonts) Object.defineProperty(document, "fonts", originalFonts); else Reflect.deleteProperty(document, "fonts");
+  }
+});
+
+it("falls back on missing font files and rolls back a rejected font preference", async () => {
+  const id = "system-2000000000000001";
+  mocks.invoke.mockImplementation((command: string) => {
+    if (command === "get_preferences") return Promise.resolve({ sourceFont: null, translationFont: null, sourceFontSize: 16 });
+    if (command === "resolve_system_font") return Promise.reject(new Error("missing font"));
+    if (command === "set_user_preference") return Promise.reject(new Error("save rejected"));
+    return Promise.resolve(undefined);
+  });
+  const { result } = renderHook(() => useUserPreferences());
+  await waitFor(() => expect(result.current.sourceFontSize).toBe(16));
+  act(() => result.current.setSourceFont(id));
+  await waitFor(() => expect(result.current.preferencesError).toContain("save rejected"));
+  expect(result.current.sourceFont).toBe(null);
+  expect(result.current.translationFont).toBe(null);
+  expect(result.current.sourceFontSize).toBe(16);
+  expect(document.documentElement.style.getPropertyValue("--source-custom-font")).toBe("");
+});
+
+it("falls back from retired imported-font selections without altering other settings", async () => {
+  mocks.invoke.mockImplementation((command: string) => {
+    if (command === "get_preferences") return Promise.resolve({ sourceFont: "0123456789abcdef", translationFont: null, sourceFontSize: 18, keepOnTop: true });
+    return Promise.resolve(undefined);
+  });
+  const { result } = renderHook(() => useUserPreferences());
+  await waitFor(() => expect(result.current.sourceFontSize).toBe(18));
+  expect(result.current.sourceFont).toBe(null);
+  expect(result.current.translationFont).toBe(null);
+  expect(result.current.keepOnTop).toBe(true);
+  expect(document.documentElement.style.getPropertyValue("--source-custom-font")).toBe("");
 });

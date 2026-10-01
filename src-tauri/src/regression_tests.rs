@@ -602,3 +602,36 @@ fn model_refresh_preserves_in_flight_results_and_rejects_old_revisions() {
     assert!(batch.apply_model_result(&refreshed));
     assert_eq!(batch.begin_model_refresh("fast", "same-model").unwrap(), 3);
 }
+
+#[test]
+fn legacy_preferences_keep_default_fonts_and_preserve_other_preferences() {
+    let old: UserPreferences = serde_json::from_value(serde_json::json!({
+        "autoSelection": false, "keepOnTop": true,
+        "sourceFontSize": 18, "translationFontSize": 20
+    })).unwrap();
+    assert!(old.source_font.is_none());
+    assert!(old.translation_font.is_none());
+    assert!(!old.auto_selection);
+    assert!(old.keep_on_top);
+    assert_eq!(old.source_font_size, 18);
+    assert_eq!(old.translation_font_size, 20);
+    let mut saved = old.clone();
+    saved.source_font = Some("system-0123456789abcdef".into());
+    let restored: UserPreferences = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+    assert_eq!(restored.source_font, saved.source_font);
+    assert!(restored.translation_font.is_none());
+    assert_eq!(restored.source_font_size, old.source_font_size);
+}
+
+#[test]
+fn retired_imported_font_preferences_fall_back_without_resetting_other_fields() {
+    let restored: UserPreferences = serde_json::from_value(serde_json::json!({
+        "autoSelection": true,
+        "sourceFont": "0123456789abcdef", "translationFont": "system-0123456789abcdef",
+        "sourceFontSize": 18, "keepOnTop": true
+    })).unwrap();
+    assert!(restored.source_font.is_none());
+    assert_eq!(restored.translation_font.as_deref(), Some("system-0123456789abcdef"));
+    assert_eq!(restored.source_font_size, 18);
+    assert!(restored.keep_on_top);
+}

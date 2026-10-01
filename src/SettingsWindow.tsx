@@ -1,3 +1,4 @@
+import { FontSettings } from "./FontSettings";
 import { isCustomProvider, type SettingsProviderId, type ProviderId, type GenericProviderId } from "./providerTypes";
 import { type ThemeMode, type ProxyType, type ProxyMode, FONT_SIZE_LIMITS, isTauriDesktop, nativeInvoke, useUserPreferences } from "./useUserPreferences";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -33,12 +34,13 @@ export function SettingsWindow() {
   const [autostart, setAutostart] = useState(false);
   const [autostartBusy, setAutostartBusy] = useState(true);
   const [autostartError, setAutostartError] = useState("");
-  const [settingsPage, setSettingsPage] = useState<SettingsPage>("providers");
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("preferences");
   const [selectedSettingsProviderId, setSelectedSettingsProviderId] = useState<SettingsProviderId>("deepseek");
   const [providerDrafts, setProviderDrafts] = useState<Record<SettingsProviderId, ProviderDraft>>(createProviderDrafts);
   const [connectionState, setConnectionState] = useState<ConnectionState>({ providerId: null, status: "idle", message: "" });
   const {
     quickTranslateProvider, quickTranslateModel,
+    sourceFont, translationFont, setSourceFont, setTranslationFont, fontError,
     themeMode, accentColor, sourceFontSize, translationFontSize, proxyMode, proxyType, proxyHost, proxyPort,
     proxyUsername, proxyPassword, proxyBypass, proxyTestUrl, providerOrder,
     setQuickTranslateProvider, setQuickTranslateModel,
@@ -817,6 +819,7 @@ export function SettingsWindow() {
       </section>
       <section className="preferences-section" aria-labelledby="preferences-font-title">
         <header className="preferences-section-heading"><h2 id="preferences-font-title">字体</h2></header>
+        <FontSettings sourceFont={sourceFont} translationFont={translationFont} setSourceFont={setSourceFont} setTranslationFont={setTranslationFont} fontError={fontError} />
         <div className="preferences-section-rows">
           <div className="font-size-setting-row"><div><strong>原文字号</strong></div><FontSizeStepper ariaLabel="原文字号" value={sourceFontSize} limits={FONT_SIZE_LIMITS} onChange={setSourceFontSize} /></div>
           <div className="font-size-setting-row"><div><strong>译文字号</strong></div><FontSizeStepper ariaLabel="译文字号" value={translationFontSize} limits={FONT_SIZE_LIMITS} onChange={setTranslationFontSize} /></div>

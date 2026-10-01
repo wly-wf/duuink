@@ -1,3 +1,4 @@
+mod system_fonts;
 mod selection_state;
 mod autostart;
 mod translation_quality;
@@ -268,6 +269,10 @@ struct UserPreferences {
     source_font_size: u8,
     #[serde(default = "default_translation_font_size")]
     translation_font_size: u8,
+    #[serde(default, deserialize_with = "system_fonts::deserialize_selection")]
+    source_font: Option<String>,
+    #[serde(default, deserialize_with = "system_fonts::deserialize_selection")]
+    translation_font: Option<String>,
     #[serde(default)]
     proxy_mode: ProxyMode,
     #[serde(default)]
@@ -303,6 +308,8 @@ impl Default for UserPreferences {
             accent_color: AccentColor::Blue,
             source_font_size: default_source_font_size(),
             translation_font_size: default_translation_font_size(),
+            source_font: None,
+            translation_font: None,
             proxy_mode: ProxyMode::Disabled,
             proxy_url: String::new(),
             proxy_type: ProxyType::Http,
@@ -1750,6 +1757,14 @@ async fn set_user_preference(
                     }
                 };
             }
+            "sourceFont" | "translationFont" => {
+                let font = if value.is_null() { None } else {
+                    let id = value.as_str().ok_or("字体标识格式错误。")?;
+                    system_fonts::resolve(id)?;
+                    Some(id.to_string())
+                };
+                if preference == "sourceFont" { updated.source_font = font; } else { updated.translation_font = font; }
+            }
             "sourceFontSize" => {
                 let size = value.as_u64()
                     .ok_or_else(|| "sourceFontSize must be an integer".to_string())?;
@@ -2380,6 +2395,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            system_fonts::get_system_fonts,
+            system_fonts::resolve_system_font,
             autostart::get_autostart,
             autostart::set_autostart,
             translate_text,
