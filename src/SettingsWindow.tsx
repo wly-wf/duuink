@@ -1,4 +1,5 @@
 import { FontSettings } from "./FontSettings";
+import { ShortcutSettings } from "./ShortcutSettings";
 import { isCustomProvider, type SettingsProviderId, type ProviderId, type GenericProviderId } from "./providerTypes";
 import { type ThemeMode, type ProxyType, type ProxyMode, FONT_SIZE_LIMITS, isTauriDesktop, nativeInvoke, useUserPreferences } from "./useUserPreferences";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -35,11 +36,16 @@ export function SettingsWindow() {
   const [autostartBusy, setAutostartBusy] = useState(true);
   const [autostartError, setAutostartError] = useState("");
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("preferences");
+  const settingsMainRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (settingsMainRef.current) settingsMainRef.current.scrollTop = 0;
+  }, [settingsPage]);
   const [selectedSettingsProviderId, setSelectedSettingsProviderId] = useState<SettingsProviderId>("deepseek");
   const [providerDrafts, setProviderDrafts] = useState<Record<SettingsProviderId, ProviderDraft>>(createProviderDrafts);
   const [connectionState, setConnectionState] = useState<ConnectionState>({ providerId: null, status: "idle", message: "" });
   const {
     quickTranslateProvider, quickTranslateModel,
+    selectionShortcut,
     sourceFont, translationFont, setSourceFont, setTranslationFont, fontError,
     themeMode, accentColor, sourceFontSize, translationFontSize, proxyMode, proxyType, proxyHost, proxyPort,
     proxyUsername, proxyPassword, proxyBypass, proxyTestUrl, providerOrder,
@@ -808,7 +814,7 @@ export function SettingsWindow() {
       const provider = providerCollection.find((item) => item.id === providerId);
       return provider ? (settingsEnabledProviderModels[providerId] ?? [provider.model]).map((model) => ({ id: modelChoiceKey(providerId, model), providerId, model, vendor: provider.vendor })) : [];
     });
-    return <div className="settings-page-view preferences-settings-page"><h1 className="sr-only">偏好设置</h1>
+    return <div className="settings-page-view preferences-settings-page">
       <section className="preferences-section" aria-labelledby="preferences-general-title">
         <header className="preferences-section-heading"><h2 id="preferences-general-title">偏好</h2></header>
         <div className="preferences-section-rows">
@@ -886,7 +892,7 @@ export function SettingsWindow() {
 
   function renderAboutPage() {
     return <div className="settings-page-view about-page">
-      <header className="about-brand"><img src={appIcon} alt="" /><div><h1>AI Translate</h1><p>轻量、快速的 Windows 桌面翻译工具</p></div></header>
+      <header className="about-brand"><img src={appIcon} alt="" /><div><h2>AI Translate</h2><p>轻量、快速的 Windows 桌面翻译工具</p></div></header>
       <div className="about-info-list" aria-label="软件信息">
         <div className="about-info-row"><span className="about-link-icon" aria-hidden="true"><AboutIcon name="version" /></span><strong>版本</strong><span className="about-info-value">v{APP_VERSION} · 开发预览版</span></div>
         {PROJECT_LINKS.map((link) => <div className="about-info-row" key={link.id}><span className="about-link-icon" aria-hidden="true"><AboutIcon name={link.id === "repository" ? "github" : "issues"} /></span><strong>{link.title}</strong>{link.url ? <a className="about-link-action" href={link.url} target="_blank" rel="noreferrer">{link.url}</a> : <span className="about-pending-badge">待配置</span>}</div>)}
@@ -999,6 +1005,6 @@ export function SettingsWindow() {
     </aside>;
   }
 
-  return <main className="app-shell settings-window-shell"><section className={`settings-shell settings-shell-${isProviderPage ? "providers" : "single"}`}><div className="settings-topbar" onMouseDown={beginWindowDrag}><div className="settings-brand settings-brand-top"><img src={appIcon} alt="AI Translate 图标" /><div><strong>AI Translate</strong></div></div><div className="settings-window-actions"><button type="button" className="settings-window-button settings-minimize-button" onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)} aria-label="最小化" title="最小化"><Icon name="minimize" /></button><button type="button" className="settings-close-button" onClick={() => void nativeInvoke("hide_settings_window")} aria-label="关闭设置" title="关闭设置"><Icon name="close" /></button></div></div><aside className="settings-nav-panel"><div className="settings-brand" onMouseDown={beginWindowDrag}><img src={appIcon} alt="AI Translate 图标" /><div><strong>AI Translate</strong><small>设置中心</small></div></div><nav className="settings-primary-nav" aria-label="设置分类"><button type="button" className={activeNavPage === "preferences" ? "is-active" : ""} onClick={() => switchSettingsPage("preferences")}><SettingsNavIcon name="preferences" />偏好设置</button><button type="button" className={activeNavPage === "providers" ? "is-active" : ""} onClick={() => switchSettingsPage("providers")}><SettingsNavIcon name="providers" />供应商</button><button type="button" className={activeNavPage === "proxy" ? "is-active" : ""} onClick={() => switchSettingsPage("proxy")}><SettingsNavIcon name="proxy" />网络代理</button><button type="button" className={activeNavPage === "about" ? "is-active" : ""} onClick={() => switchSettingsPage("about")}><SettingsNavIcon name="about" />关于</button></nav></aside>{isProviderPage && renderProviderColumn()}<section className="settings-main">{settingsPage === "preferences" ? renderPreferencesPage() : settingsPage === "proxy" ? renderProxyPage() : settingsPage === "about" ? renderAboutPage() : renderProviderDetails()}{notice && <p className="notice" role="status">{notice}</p>}</section>{renderModelDialog()}{renderEditModelDialog()}{renderProviderContextMenu()}</section></main>;
+  return <main className="app-shell settings-window-shell"><section className="settings-shell settings-shell-single"><div className="settings-topbar" onMouseDown={beginWindowDrag}><div className="settings-brand settings-brand-top"><img src={appIcon} alt="AI Translate 图标" /><div><strong>AI Translate</strong></div></div><div className="settings-window-actions"><button type="button" className="settings-window-button settings-minimize-button" onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)} aria-label="最小化" title="最小化"><Icon name="minimize" /></button><button type="button" className="settings-close-button" onClick={() => void nativeInvoke("hide_settings_window")} aria-label="关闭设置" title="关闭设置"><Icon name="close" /></button></div></div><aside className="settings-nav-panel"><div className="settings-brand" onMouseDown={beginWindowDrag}><img src={appIcon} alt="AI Translate 图标" /><div><strong>AI Translate</strong><small>设置中心</small></div></div><nav className="settings-primary-nav" aria-label="设置分类"><button type="button" className={activeNavPage === "preferences" ? "is-active" : ""} onClick={() => switchSettingsPage("preferences")}><SettingsNavIcon name="preferences" />偏好设置</button><button type="button" className={activeNavPage === "providers" ? "is-active" : ""} onClick={() => switchSettingsPage("providers")}><SettingsNavIcon name="providers" />供应商</button><button type="button" className={activeNavPage === "shortcuts" ? "is-active" : ""} onClick={() => switchSettingsPage("shortcuts")}><SettingsNavIcon name="shortcuts" />快捷键</button><button type="button" className={activeNavPage === "proxy" ? "is-active" : ""} onClick={() => switchSettingsPage("proxy")}><SettingsNavIcon name="proxy" />网络代理</button><button type="button" className={activeNavPage === "about" ? "is-active" : ""} onClick={() => switchSettingsPage("about")}><SettingsNavIcon name="about" />关于</button></nav></aside><section ref={settingsMainRef} className="settings-main"><div className="settings-content-page">{settingsPage === "shortcuts" && <header className="preferences-section-heading"><h2>快捷键</h2></header>}{isProviderPage ? <div className="settings-provider-page">{renderProviderColumn()}{renderProviderDetails()}</div> : settingsPage === "preferences" ? renderPreferencesPage() : settingsPage === "shortcuts" ? <ShortcutSettings shortcut={selectionShortcut} /> : settingsPage === "proxy" ? renderProxyPage() : renderAboutPage()}</div>{notice && <p className="notice" role="status">{notice}</p>}</section>{renderModelDialog()}{renderEditModelDialog()}{renderProviderContextMenu()}</section></main>;
 }
 

@@ -20,6 +20,7 @@ type UserPreferences = {
   translationFontSize: number;
   sourceFont: string | null;
   translationFont: string | null;
+  selectionShortcut: string;
   proxyMode: ProxyMode;
   proxyUrl: string;
   proxyType: ProxyType;
@@ -42,6 +43,7 @@ const DEFAULT_USER_PREFERENCES: UserPreferences = {
   translationFontSize: 16,
   sourceFont: null,
   translationFont: null,
+  selectionShortcut: "Alt+T",
   proxyMode: "disabled",
   proxyUrl: "",
   proxyType: "http",
@@ -313,6 +315,7 @@ export function useUserPreferences() {
     sourceFont: preferences.sourceFont,
     translationFont: preferences.translationFont,
     fontError,
+    selectionShortcut: preferences.selectionShortcut,
     proxyMode: preferences.proxyMode,
     proxyUrl: preferences.proxyUrl,
     proxyType: preferences.proxyType,

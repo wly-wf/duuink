@@ -220,6 +220,39 @@ fn retry_failed_capture(
     }
 }
 
+pub fn capture_keyboard_selection(point: POINT) -> CaptureOutcome {
+    capture_with_helper_process_mode(point, point, true).unwrap_or_else(CaptureOutcome::Failed)
+}
+
+fn capture_keyboard_in_process(anchor: POINT) -> CaptureOutcome {
+    let foreground = unsafe { GetForegroundWindow() };
+    let attempt = (|| -> Result<UiaAttempt, CaptureError> {
+        let _apartment = ComApartment::initialize()?;
+        let automation: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)? };
+        let element = unsafe { automation.GetFocusedElement()? };
+        if element_is_ignored_selection_surface(&automation, &element) { return Ok(UiaAttempt::Ignored); }
+        let (pattern, text_surface) = match text_pattern_from_element_or_ancestors(&automation, &element) {
+            TextPatternSearch::Pattern(pattern, text_surface) => (pattern, text_surface),
+            TextPatternSearch::TextSurface => return Ok(UiaAttempt::Unavailable),
+            TextPatternSearch::Other => return Ok(UiaAttempt::NoTextSurface),
+        };
+        Ok(suppress_ambiguous_non_text_attempt(capture_from_text_pattern(&pattern, anchor, anchor, false)
+            .unwrap_or_else(|e| UiaAttempt::SelectionFailed(e.to_string())), text_surface))
+    })().unwrap_or_else(|e| UiaAttempt::Failed(e.to_string()));
+    // Use the focused control's center for the guarded clipboard fallback;
+    // keyboard selections do not require the pointer to remain over the text.
+    resolve_uia_attempt(attempt, || {
+        if unsafe { GetForegroundWindow() } != foreground { return CaptureOutcome::Empty; }
+        let point = (|| -> Result<POINT, CaptureError> {
+            let _apartment = ComApartment::initialize()?;
+            let automation: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)? };
+            let rect = unsafe { automation.GetFocusedElement()?.CurrentBoundingRectangle()? };
+            Ok(POINT { x: rect.left + (rect.right - rect.left) / 2, y: rect.top + (rect.bottom - rect.top) / 2 })
+        })();
+        match point { Ok(point) => copy_fallback(point), Err(e) => CaptureOutcome::Failed(e.to_string()) }
+    })
+}
+
 fn capture_selection_in_process(point: POINT, start_point: POINT) -> CaptureOutcome {
     trace_capture_phase("native-window-check");
     if native_window_is_terminal(point) {
@@ -242,7 +275,7 @@ pub fn run_capture_helper_if_requested() -> bool {
     }
 
     let outcome = helper_points_from_arguments(&mut arguments)
-        .map(|(point, start_point)| capture_selection_in_process(point, start_point))
+        .map(|(point, start_point)| if arguments.next().as_deref() == Some(OsStr::new("keyboard")) { capture_keyboard_in_process(point) } else { capture_selection_in_process(point, start_point) })
         .unwrap_or_else(CaptureOutcome::Failed);
     let response = CaptureHelperOutcome::from(outcome);
     let stdout = std::io::stdout();
@@ -272,14 +305,21 @@ fn helper_points_from_arguments(
 }
 
 fn capture_with_helper_process(point: POINT, start_point: POINT) -> Result<CaptureOutcome, String> {
+    capture_with_helper_process_mode(point, start_point, false)
+}
+
+fn capture_with_helper_process_mode(point: POINT, start_point: POINT, keyboard: bool) -> Result<CaptureOutcome, String> {
     let executable = env::current_exe()
         .map_err(|error| format!("could not locate selection helper executable: {error}"))?;
-    let mut child = Command::new(executable)
+    let mut command = Command::new(executable);
+    command
         .arg(CAPTURE_HELPER_ARGUMENT)
         .arg(point.x.to_string())
         .arg(point.y.to_string())
         .arg(start_point.x.to_string())
-        .arg(start_point.y.to_string())
+        .arg(start_point.y.to_string());
+    if keyboard { command.arg("keyboard"); }
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -481,7 +521,7 @@ fn capture_from_uia_element(
     // TextPattern but fail individual selection/range calls. That is safe to
     // distinguish from failures before surface classification so the guarded
     // clipboard fallback still has a chance to retrieve the selection.
-    let attempt = capture_from_text_pattern(&text_pattern, point, start_point)
+    let attempt = capture_from_text_pattern(&text_pattern, point, start_point, true)
         .unwrap_or_else(|error| UiaAttempt::SelectionFailed(error.to_string()));
     Ok(suppress_ambiguous_non_text_attempt(attempt, text_surface))
 }
@@ -624,6 +664,7 @@ fn capture_from_text_pattern(
     text_pattern: &IUIAutomationTextPattern,
     point: POINT,
     start_point: POINT,
+    check_geometry: bool,
 ) -> Result<UiaAttempt, CaptureError> {
 
     trace_capture_phase("uia-get-selection");
@@ -633,7 +674,7 @@ fn capture_from_text_pattern(
         return Ok(UiaAttempt::Unavailable);
     }
     let mut text = String::new();
-    let point_range = unsafe { text_pattern.RangeFromPoint(point) }.ok();
+    let point_range = if check_geometry { unsafe { text_pattern.RangeFromPoint(point) }.ok() } else { None };
     // `None` means the provider cannot map a screen point. `Some(false)` can
     // be either a stale UIA range or a valid release in line-end whitespace;
     // compare the full mouse gesture with the selection geometry below.
@@ -667,7 +708,7 @@ fn capture_from_text_pattern(
     }
 
     let outcome = CapturedSelection::from_text_at_point(text, point);
-    if point_matches_selection == Some(false)
+    if check_geometry && point_matches_selection == Some(false)
         && !selection_geometry_matches_drag(start_point, point, &selection_rects)
         && matches!(
             outcome,

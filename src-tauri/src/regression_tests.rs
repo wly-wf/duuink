@@ -4,6 +4,22 @@ use crate::{
     windows_selection::CapturedSelection,
 };
 
+#[test]
+fn selection_shortcut_defaults_and_persists_without_changing_existing_preferences() {
+    let mut value = serde_json::json!({ "autoSelection": false, "keepOnTop": true, "sourceFontSize": 18 });
+    let legacy: UserPreferences = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(legacy.selection_shortcut, "Alt+T");
+    value["selectionShortcut"] = serde_json::json!("Shift+Ctrl+Q");
+    let preferences: UserPreferences = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(preferences.selection_shortcut, "Ctrl+Shift+Q");
+    assert!(!preferences.auto_selection);
+    assert!(preferences.keep_on_top);
+    assert_eq!(preferences.source_font_size, 18);
+    assert_eq!(serde_json::to_value(preferences).unwrap()["selectionShortcut"], "Ctrl+Shift+Q");
+    value["selectionShortcut"] = serde_json::json!("invalid");
+    assert_eq!(serde_json::from_value::<UserPreferences>(value).unwrap().selection_shortcut, "Alt+T");
+}
+
 fn visible_controller(text: &str) -> SelectionController {
     let mut controller = SelectionController::default();
     let generation = controller.begin_mouse_up();

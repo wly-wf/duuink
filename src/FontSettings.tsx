@@ -56,7 +56,7 @@ export function FontSettings({ sourceFont, translationFont, setSourceFont, setTr
     if (picker === "source") setSourceFont(value); else setTranslationFont(value);
     setPicker(null);
   };
-  return <div className="custom-font-settings">
+  return <div className="custom-font-settings preferences-section-rows">
     {selector("source", "原文字体", sourceFont)}
     {selector("translation", "译文字体", translationFont)}
     {fontError && <p className="notice" role="alert">{fontError}</p>}

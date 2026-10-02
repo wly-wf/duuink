@@ -374,10 +374,11 @@ export function AvailableModelsDialog({ provider, models, selectedModels, isLoad
   </>;
 }
 
-export function SettingsNavIcon({ name }: { name: "preferences" | "providers" | "proxy" | "about" }) {
+export function SettingsNavIcon({ name }: { name: "preferences" | "providers" | "shortcuts" | "proxy" | "about" }) {
   const paths = {
     preferences: <><path d="M4 6h16M4 12h16M4 18h16" /><circle cx="9" cy="6" r="1.7" /><circle cx="15" cy="12" r="1.7" /><circle cx="11" cy="18" r="1.7" /></>,
     providers: <><rect x="4" y="4" width="7" height="7" rx="1.2" /><rect x="13" y="13" width="7" height="7" rx="1.2" /><path d="M11 7.5h2M16.5 11v2" /></>,
+    shortcuts: <><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 15h10" /></>,
     proxy: <><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="m8.3 10.9 7.4-3.8M8.3 13.1l7.4 3.8" /></>,
     about: <><circle cx="12" cy="12" r="8.5" /><path d="M12 10v6M12 7.5v.01" /></>,
   };

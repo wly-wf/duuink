@@ -1,4 +1,5 @@
 mod system_fonts;
+mod shortcuts;
 mod selection_state;
 mod autostart;
 mod translation_quality;
@@ -273,6 +274,8 @@ struct UserPreferences {
     source_font: Option<String>,
     #[serde(default, deserialize_with = "system_fonts::deserialize_selection")]
     translation_font: Option<String>,
+    #[serde(default = "shortcuts::default_shortcut", deserialize_with = "shortcuts::deserialize_shortcut")]
+    selection_shortcut: String,
     #[serde(default)]
     proxy_mode: ProxyMode,
     #[serde(default)]
@@ -310,6 +313,7 @@ impl Default for UserPreferences {
             translation_font_size: default_translation_font_size(),
             source_font: None,
             translation_font: None,
+            selection_shortcut: shortcuts::default_shortcut(),
             proxy_mode: ProxyMode::Disabled,
             proxy_url: String::new(),
             proxy_type: ProxyType::Http,
@@ -1700,8 +1704,14 @@ async fn set_user_preference(
         let update_lock = update_app.state::<PreferencesUpdateLock>();
         let _guard = update_lock.0.lock().unwrap_or_else(|error| error.into_inner());
         let mut updated = current_preferences(&update_app);
+        let old_shortcut = updated.selection_shortcut.clone();
         match preference.as_str() {
             "toggleAutoSelection" => updated.auto_selection = !updated.auto_selection,
+            "selectionShortcut" => {
+                let value = value.as_str().ok_or("快捷键格式错误。")?;
+                updated.selection_shortcut = shortcuts::parse(value)?.name;
+                update_app.try_state::<shortcuts::Shortcuts>().ok_or("快捷键服务不可用，请重启软件。")?.set(&updated.selection_shortcut)?;
+            }
             "autoSelection" => {
                 updated.auto_selection = value.as_bool()
                     .ok_or_else(|| "autoSelection must be a boolean".to_string())?;
@@ -1844,7 +1854,14 @@ async fn set_user_preference(
             _ => return Err(format!("Unsupported user preference: {preference}")),
         }
         updated.preference_version = USER_PREFERENCES_VERSION;
-        save_preferences_sync(&updated)?;
+        if let Err(error) = save_preferences_sync(&updated) {
+            if preference == "selectionShortcut" {
+                if let Err(restore_error) = update_app.state::<shortcuts::Shortcuts>().set(&old_shortcut) {
+                    eprintln!("Shortcut rollback failed: {restore_error}");
+                }
+            }
+            return Err(error);
+        }
         *update_app.state::<Mutex<UserPreferences>>().lock()
             .unwrap_or_else(|error| error.into_inner()) = updated.clone();
         Ok(updated)
@@ -2202,6 +2219,62 @@ async fn translate_selection_float(app: AppHandle) -> Result<(), String> {
     }
 }
 
+fn trigger_selection_shortcut(app: AppHandle, shortcut: String) {
+    use std::sync::atomic::AtomicBool;
+    use windows::Win32::{Foundation::POINT, System::Threading::GetCurrentProcessId,
+        UI::{Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU, VK_CONTROL, VK_SHIFT},
+            WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId}}};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let foreground = unsafe { GetForegroundWindow() };
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(foreground, Some(&mut process)); }
+    if foreground.is_invalid() { return; }
+    if process == unsafe { GetCurrentProcessId() } {
+        let _ = app.emit_to("settings", "selection-shortcut-recorded", shortcut);
+        return;
+    }
+    if BUSY.swap(true, Ordering::AcqRel) { return; }
+    let foreground_value = foreground.0 as isize;
+    tauri::async_runtime::spawn(async move {
+        struct Reset;
+        impl Drop for Reset { fn drop(&mut self) { BUSY.store(false, Ordering::Release); } }
+        let reset = Reset;
+        let previous_request_id = NEXT_TRANSLATION_REQUEST_ID.load(Ordering::Relaxed);
+        let captured = tauri::async_runtime::spawn_blocking(move || {
+            // Ctrl+C fallback must run after the hotkey modifiers are released.
+            let started = Instant::now();
+            while [VK_MENU, VK_CONTROL, VK_SHIFT].iter().any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } < 0) {
+                if started.elapsed() > Duration::from_secs(2) { return None; }
+                thread::sleep(Duration::from_millis(15));
+            }
+            if unsafe { GetForegroundWindow() }.0 as isize != foreground_value { return None; }
+            let mut point = POINT::default();
+            if unsafe { GetCursorPos(&mut point) }.is_err() { return None; }
+            let outcome = windows_selection::capture_keyboard_selection(point);
+            if unsafe { GetForegroundWindow() }.0 as isize != foreground_value { return None; }
+            Some(outcome)
+        }).await;
+        drop(reset);
+        if matches!(captured, Ok(None)) || NEXT_TRANSLATION_REQUEST_ID.load(Ordering::Relaxed) != previous_request_id { return; }
+        let request_id = next_translation_request_id();
+        let error = match captured {
+            Ok(Some(CaptureOutcome::Detected(selection))) => {
+                app.state::<Mutex<SelectionController>>().lock().unwrap_or_else(|e| e.into_inner()).begin_selection_capture();
+                let _ = hide_float(&app);
+                translate_and_display(app.clone(), selection.text, None, None, None, request_id).await.err()
+            }
+            Ok(Some(CaptureOutcome::Empty)) => Some("请先选中需要翻译的文本，再按划词翻译快捷键。".into()),
+            Ok(Some(CaptureOutcome::TooLong { .. })) => Some("选中文本过长，请缩小选区后重试。".into()),
+            Ok(Some(CaptureOutcome::Failed(error))) => Some(format!("无法读取选中文本：{error}")),
+            Err(error) => Some(format!("选区读取失败：{error}")),
+            Ok(None) => None,
+        };
+        if let Some(error) = error {
+            if NEXT_TRANSLATION_REQUEST_ID.load(Ordering::Relaxed) == request_id { report_translation_error(&app, request_id, &error); }
+        }
+    });
+}
+
 fn build_tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
     let auto_selection_item = CheckMenuItemBuilder::with_id("toggle-auto-selection", "划词翻译")
         .checked(is_auto_selection_enabled(app))
@@ -2387,6 +2460,11 @@ pub fn run() {
                 )?;
             }
             initialize_tray_icon(app)?;
+            let initial_shortcut = current_preferences(app.handle()).selection_shortcut;
+            match shortcuts::Shortcuts::start(app.handle().clone(), &initial_shortcut) {
+                Ok(service) => { app.manage(service); }
+                Err(error) => eprintln!("Shortcut initialization failed: {error}"),
+            }
             if is_auto_selection_enabled(app.handle()) {
                 if let Err(error) = initialize_selection_float(app.handle()) {
                     eprintln!("Selection float disabled: {error}");
@@ -2396,6 +2474,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             system_fonts::get_system_fonts,
+            shortcuts::get_shortcut_error,
             system_fonts::resolve_system_font,
             autostart::get_autostart,
             autostart::set_autostart,

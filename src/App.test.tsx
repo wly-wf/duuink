@@ -178,9 +178,12 @@ describe("App", () => {
     mockWindowLabel("settings");
     render(<App />);
 
-    expect(screen.getByRole("heading", { name: "偏好设置" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "偏好设置" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "偏好设置" })).toHaveClass("is-active");
     expect(screen.queryByLabelText("API Key")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "快捷键" }));
+    expect(screen.getByRole("heading", { name: "快捷键" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "设置划词翻译快捷键" })).toHaveTextContent("Alt+T");
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     expect(screen.getByRole("heading", { name: "厂商接口配置" })).toBeInTheDocument();
@@ -188,7 +191,7 @@ describe("App", () => {
     const settingsNav = screen.getByRole("navigation", { name: "设置分类" });
     expect(within(settingsNav.parentElement as HTMLElement).queryByRole("heading", { name: "设置" })).not.toBeInTheDocument();
     expect(within(settingsNav).getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "偏好设置", "供应商", "网络代理", "关于",
+      "偏好设置", "供应商", "快捷键", "网络代理", "关于",
     ]);
     const xiaomiButton = screen.getByRole("button", { name: /Xiaomi MiMo/ });
     const bailianButton = screen.getByRole("button", { name: /阿里云百炼/ });
@@ -222,6 +225,26 @@ describe("App", () => {
     expect(screen.getAllByRole("button", { name: "测试连接" })).toHaveLength(1);
   });
 
+  it("keeps every settings page in the same content area and returns to its top", () => {
+    mockWindowLabel("settings");
+    const { container } = render(<App />);
+    const main = container.querySelector<HTMLElement>(".settings-main")!;
+    const content = main.querySelector(".settings-content-page");
+    for (const name of ["供应商", "快捷键", "网络代理", "关于", "偏好设置"]) {
+      main.scrollTop = 120;
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(container.querySelector(".settings-main")).toBe(main);
+      expect(main.querySelector(".settings-content-page")).toBe(content);
+      if (name === "快捷键") expect(screen.getByRole("heading", { level: 2, name }).parentElement).toHaveClass("preferences-section-heading");
+      else {
+        expect(screen.queryByRole("heading", { level: 1, name })).not.toBeInTheDocument();
+        expect(main.querySelector(".settings-page-heading")).toBeNull();
+      }
+      expect(main.scrollTop).toBe(0);
+      if (name === "供应商") expect(main.querySelector(".settings-provider-column")).not.toBeNull();
+    }
+  });
+
   it("renders the about page information and project links", () => {
     mockWindowLabel("settings");
     const { container } = render(<App />);
@@ -230,7 +253,7 @@ describe("App", () => {
 
     const brand = container.querySelector(".about-brand");
     expect(brand).toHaveTextContent("AI Translate");
-    expect(screen.getByRole("heading", { level: 1, name: "AI Translate" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "AI Translate" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "软件介绍" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "版本与更新" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "开源与反馈" })).not.toBeInTheDocument();
@@ -961,7 +984,7 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
     expect(screen.queryByText("外观与行为")).not.toBeInTheDocument();
     expect(screen.queryByText("集中管理默认模型、颜色模式、翻译文字大小和窗口交互方式。")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: "偏好设置" })).toHaveClass("sr-only");
+    expect(screen.queryByRole("heading", { level: 1, name: "偏好设置" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "偏好" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "字体" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "其他" })).toBeInTheDocument();

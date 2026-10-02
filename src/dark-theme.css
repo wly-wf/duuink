@@ -273,7 +273,7 @@
 :root[data-theme="dark"] .proxy-settings-card,
 :root[data-theme="dark"] .proxy-test-panel { background: transparent; }
 :root[data-theme="dark"] .proxy-settings-card > h2,
-:root[data-theme="dark"] .about-brand h1 { color: var(--ink); }
+:root[data-theme="dark"] .about-brand h2 { color: var(--ink); }
 :root[data-theme="dark"] .proxy-form-row input,
 :root[data-theme="dark"] .proxy-form-row select,
 :root[data-theme="dark"] .proxy-form-row .inline-select-trigger,
