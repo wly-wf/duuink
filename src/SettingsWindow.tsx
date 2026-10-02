@@ -27,6 +27,14 @@ function LegalNotice({ text }: { text: string }) {
   })}</>;
 }
 
+const SETTINGS_NAV_ITEMS: { page: Exclude<SettingsPage, "generic">; label: string }[] = [
+  { page: "preferences", label: "偏好设置" },
+  { page: "providers", label: "供应商" },
+  { page: "shortcuts", label: "快捷键" },
+  { page: "proxy", label: "网络代理" },
+  { page: "about", label: "关于" },
+];
+
 export function SettingsWindow() {
   const { beginWindowDrag } = useWindowDrag();
   useEffect(() => {
@@ -1005,6 +1013,51 @@ export function SettingsWindow() {
     </aside>;
   }
 
-  return <main className="app-shell settings-window-shell"><section className="settings-shell settings-shell-single"><div className="settings-topbar" onMouseDown={beginWindowDrag}><div className="settings-brand settings-brand-top"><img src={appIcon} alt="AI Translate 图标" /><div><strong>AI Translate</strong></div></div><div className="settings-window-actions"><button type="button" className="settings-window-button settings-minimize-button" onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)} aria-label="最小化" title="最小化"><Icon name="minimize" /></button><button type="button" className="settings-close-button" onClick={() => void nativeInvoke("hide_settings_window")} aria-label="关闭设置" title="关闭设置"><Icon name="close" /></button></div></div><aside className="settings-nav-panel"><div className="settings-brand" onMouseDown={beginWindowDrag}><img src={appIcon} alt="AI Translate 图标" /><div><strong>AI Translate</strong><small>设置中心</small></div></div><nav className="settings-primary-nav" aria-label="设置分类"><button type="button" className={activeNavPage === "preferences" ? "is-active" : ""} onClick={() => switchSettingsPage("preferences")}><SettingsNavIcon name="preferences" />偏好设置</button><button type="button" className={activeNavPage === "providers" ? "is-active" : ""} onClick={() => switchSettingsPage("providers")}><SettingsNavIcon name="providers" />供应商</button><button type="button" className={activeNavPage === "shortcuts" ? "is-active" : ""} onClick={() => switchSettingsPage("shortcuts")}><SettingsNavIcon name="shortcuts" />快捷键</button><button type="button" className={activeNavPage === "proxy" ? "is-active" : ""} onClick={() => switchSettingsPage("proxy")}><SettingsNavIcon name="proxy" />网络代理</button><button type="button" className={activeNavPage === "about" ? "is-active" : ""} onClick={() => switchSettingsPage("about")}><SettingsNavIcon name="about" />关于</button></nav></aside><section ref={settingsMainRef} className="settings-main"><div className="settings-content-page">{settingsPage === "shortcuts" && <header className="preferences-section-heading"><h2>快捷键</h2></header>}{isProviderPage ? <div className="settings-provider-page">{renderProviderColumn()}{renderProviderDetails()}</div> : settingsPage === "preferences" ? renderPreferencesPage() : settingsPage === "shortcuts" ? <ShortcutSettings shortcut={selectionShortcut} /> : settingsPage === "proxy" ? renderProxyPage() : renderAboutPage()}</div>{notice && <p className="notice" role="status">{notice}</p>}</section>{renderModelDialog()}{renderEditModelDialog()}{renderProviderContextMenu()}</section></main>;
-}
+  function renderSettingsContent() {
+    switch (settingsPage) {
+      case "providers":
+      case "generic":
+        return <div className="settings-provider-page">{renderProviderColumn()}{renderProviderDetails()}</div>;
+      case "preferences":
+        return renderPreferencesPage();
+      case "shortcuts":
+        return <>
+          <header className="preferences-section-heading"><h2>快捷键</h2></header>
+          <ShortcutSettings shortcut={selectionShortcut} />
+        </>;
+      case "proxy":
+        return renderProxyPage();
+      case "about":
+        return renderAboutPage();
+    }
+  }
 
+  return <main className="app-shell settings-window-shell">
+    <section className="settings-shell settings-shell-single">
+      <div className="settings-topbar" onMouseDown={beginWindowDrag}>
+        <div className="settings-brand settings-brand-top">
+          <img src={appIcon} alt="AI Translate 图标" /><div><strong>AI Translate</strong></div>
+        </div>
+        <div className="settings-window-actions">
+          <button type="button" className="settings-window-button settings-minimize-button"
+            onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)} aria-label="最小化" title="最小化"><Icon name="minimize" /></button>
+          <button type="button" className="settings-close-button" onClick={() => void nativeInvoke("hide_settings_window")}
+            aria-label="关闭设置" title="关闭设置"><Icon name="close" /></button>
+        </div>
+      </div>
+      <aside className="settings-nav-panel">
+        <nav className="settings-primary-nav" aria-label="设置分类">
+          {SETTINGS_NAV_ITEMS.map(({ page, label }) => <button key={page} type="button"
+            className={activeNavPage === page ? "is-active" : ""} onClick={() => switchSettingsPage(page)}>
+            <SettingsNavIcon name={page} />{label}
+          </button>)}
+        </nav>
+      </aside>
+      <section ref={settingsMainRef} className="settings-main">
+        <div className="settings-content-page">{renderSettingsContent()}</div>
+        {notice && <p className="notice" role="status">{notice}</p>}
+      </section>
+      {renderModelDialog()}{renderEditModelDialog()}{renderProviderContextMenu()}
+    </section>
+  </main>;
+}

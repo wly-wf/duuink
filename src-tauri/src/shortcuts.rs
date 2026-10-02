@@ -65,8 +65,10 @@ impl Shortcuts {
                             |old_id| { let _ = unsafe { UnregisterHotKey(None, old_id) }; });
                         let _ = response.send(result);
                     }
-                } else if message.message == WM_HOTKEY && message.wParam.0 == id as usize && active.is_some() {
-                    crate::trigger_selection_shortcut(app.clone(), active.as_ref().unwrap().name.clone());
+                } else if message.message == WM_HOTKEY && message.wParam.0 == id as usize {
+                    if let Some(shortcut) = active.as_ref() {
+                        crate::trigger_selection_shortcut(app.clone(), shortcut.name.clone());
+                    }
                 }
             }
             if active.is_some() { let _ = unsafe { UnregisterHotKey(None, id) }; }

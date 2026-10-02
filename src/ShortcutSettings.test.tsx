@@ -9,6 +9,26 @@ vi.mock("@tauri-apps/api/event", () => ({ listen }));
 beforeEach(() => { invoke.mockReset().mockResolvedValue(null); listen.mockClear(); });
 afterEach(cleanup);
 
+it("keeps shortcut text stable while restoring the default asynchronously", async () => {
+  let complete!: () => void;
+  const pending = new Promise<void>((resolve) => { complete = resolve; });
+  invoke.mockImplementation((command) => command === "set_user_preference" ? pending : Promise.resolve(null));
+  const { rerender } = render(<ShortcutSettings shortcut="Alt+Q" />);
+  const button = screen.getByRole("button", { name: "设置划词翻译快捷键" });
+  const reset = screen.getByRole("button", { name: "恢复默认" });
+  fireEvent.click(reset);
+  expect(button).toBeDisabled();
+  expect(reset).toBeDisabled();
+  expect(button).toHaveTextContent("Alt+Q");
+  expect(screen.queryByText("保存中…")).not.toBeInTheDocument();
+  // Native preferences may arrive before the save command completes.
+  rerender(<ShortcutSettings shortcut="Alt+T" />);
+  expect(button).toHaveTextContent("Alt+T");
+  await act(async () => complete());
+  expect(button).toHaveTextContent("Alt+T");
+  expect(button).not.toBeDisabled();
+});
+
 it("records a new shortcut, cancels with Escape, and restores Alt+T", async () => {
   const { rerender } = render(<ShortcutSettings shortcut="Alt+T" />);
   const button = screen.getByRole("button", { name: "设置划词翻译快捷键" });
@@ -64,4 +84,28 @@ it("can record the current global shortcut consumed by Windows", async () => {
   const handler = listen.mock.calls[0][1];
   await act(async () => handler({ payload: "Alt+T" }));
   expect(invoke).toHaveBeenCalledWith("set_user_preference", { preference: "selectionShortcut", value: "Alt+T" });
+});
+
+it("ignores duplicate native key events while a save is pending", async () => {
+  let complete!: () => void;
+  const pending = new Promise<void>((resolve) => { complete = resolve; });
+  invoke.mockImplementation((command) => command === "set_user_preference" ? pending : Promise.resolve(null));
+  render(<ShortcutSettings shortcut="Alt+T" />);
+  fireEvent.click(screen.getByRole("button", { name: "设置划词翻译快捷键" }));
+  await waitFor(() => expect(listen).toHaveBeenCalled());
+  const handler = listen.mock.calls[0][1];
+  act(() => { handler({ payload: "Alt+T" }); handler({ payload: "Alt+T" }); });
+  expect(invoke.mock.calls.filter(([command]) => command === "set_user_preference")).toHaveLength(1);
+  await act(async () => complete());
+});
+
+it("does not overwrite a new save error with a delayed startup status", async () => {
+  let complete!: (value: string) => void;
+  const startup = new Promise<string>((resolve) => { complete = resolve; });
+  invoke.mockImplementation((command) => command === "get_shortcut_error" ? startup : Promise.reject("新的快捷键已被占用"));
+  render(<ShortcutSettings shortcut="Alt+Q" />);
+  fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("新的快捷键已被占用");
+  await act(async () => complete("旧的启动错误"));
+  expect(screen.getByRole("alert")).toHaveTextContent("新的快捷键已被占用");
 });

@@ -69,10 +69,9 @@
   --quick-muted: var(--muted);
   background: radial-gradient(circle at 88% 1%, rgba(81, 113, 156, .12), transparent 40%), var(--canvas);
 }
-:root[data-theme="dark"] .quick-translate-heading .eyebrow,
-:root[data-theme="dark"] .floating-empty-state .eyebrow { color: var(--dark-warm); }
+
 :root[data-theme="dark"] .floating-empty-state { margin: 24px 8px 0; padding: 40px 24px; background: transparent; border: 0; box-shadow: none; }
-:root[data-theme="dark"] .floating-empty-tip { color: var(--muted); background: var(--dark-panel); border-color: var(--line); box-shadow: none; }
+
 :root[data-theme="dark"] .floating-empty-state h1,
 :root[data-theme="dark"] .provider-heading strong,
 :root[data-theme="dark"] .translation { color: var(--ink); }
@@ -92,7 +91,6 @@
 :root[data-theme="dark"] .provider-refresh-button:hover:not(:disabled),
 :root[data-theme="dark"] .provider-collapse-button:hover { background: rgba(160, 195, 238, .1); }
 :root[data-theme="dark"] .quick-translate-page .input-card { border-color: #3a495a; box-shadow: 0 12px 26px rgba(4, 9, 17, .2); }
-:root[data-theme="dark"] .quick-translate-page .input-head .field-label,
 :root[data-theme="dark"] .model-picker-value strong,
 :root[data-theme="dark"] .model-picker-option strong { color: var(--ink); }
 :root[data-theme="dark"] .quick-translate-page .character-count,
@@ -132,7 +130,7 @@
 :root[data-theme="dark"] .secondary { color: #d0d5dc; background: #2b3038; border-color: #454c56; }
 :root[data-theme="dark"] .secondary:hover { background: #363d47; }
 :root[data-theme="dark"] .add-provider-actions .secondary:focus-visible { outline-color: #adbac9; }
-:root[data-theme="dark"] .warning { color: #efd0a2; background: #332b24; border-color: #715337; }
+
 :root[data-theme="dark"] .notice { color: var(--muted); background: var(--dark-panel); border-color: var(--line); }
 :root[data-theme="dark"] .provider-setup-notice { color: #efcca9; background: linear-gradient(135deg, #392f28, #2b2928); border-color: #70533d; box-shadow: 0 8px 20px rgba(0, 0, 0, .14); }
 :root[data-theme="dark"] .provider-setup-notice-copy strong { color: #f4dbc1; }
@@ -149,15 +147,10 @@
 :root[data-theme="dark"] .settings-provider-column { background: #1d242e; border-right: 1px solid #2e3b4a; }
 :root[data-theme="dark"] .settings-main { background: var(--canvas); }
 :root[data-theme="dark"] .settings-brand strong,
-:root[data-theme="dark"] .settings-page-heading h1,
 :root[data-theme="dark"] .provider-detail-intro h2,
 :root[data-theme="dark"] .preferences-section-heading h2,
 :root[data-theme="dark"] .provider-list-copy strong { color: var(--ink); }
-:root[data-theme="dark"] .settings-page-eyebrow,
-:root[data-theme="dark"] .provider-detail-intro .settings-page-eyebrow { color: var(--dark-warm); }
-:root[data-theme="dark"] .settings-brand small,
-:root[data-theme="dark"] .settings-page-meta,
-:root[data-theme="dark"] .settings-description { color: var(--muted); }
+
 :root[data-theme="dark"] .settings-primary-nav button { color: #adbac9; }
 :root[data-theme="dark"] .settings-primary-nav button .settings-nav-icon { color: #91a6bb; }
 :root[data-theme="dark"] .settings-primary-nav button:hover { color: var(--theme-primary-strong); background: var(--theme-primary-soft-hover); }
@@ -235,25 +228,22 @@
 :root[data-theme="dark"] .edit-model-dialog-content label { color: var(--muted); }
 :root[data-theme="dark"] .add-provider-field .add-provider-model-row input:focus { background: #344251; }
 :root[data-theme="dark"] .model-section-title > span,
-:root[data-theme="dark"] .placeholder-badge,
 :root[data-theme="dark"] .about-pending-badge { color: #c5d0dc; background: #303b49; }
 :root[data-theme="dark"] .model-toolbar { color: #cbdcf0; }
 :root[data-theme="dark"] .model-toolbar button:hover { background: #344352; }
 :root[data-theme="dark"] .model-fetch-message { color: #f1ce9f; background: #3b3024; border-color: #72553a; }
 :root[data-theme="dark"] .model-fetch-message-icon { color: #23190f; background: #efbd83; }
-
 /* Preferences use an inset control treatment, with no bright native range tracks. */
 :root[data-theme="dark"] .appearance-setting-row strong,
 :root[data-theme="dark"] .accent-color-setting-row strong,
 :root[data-theme="dark"] .font-size-setting-row strong,
-:root[data-theme="dark"] .placeholder-setting-row strong,
 :root[data-theme="dark"] .preference-setting-row strong,
 :root[data-theme="dark"] .default-quick-model-copy strong,
 :root[data-theme="dark"] .proxy-form-row,
 :root[data-theme="dark"] .proxy-test-url { color: #cfdae6; }
 :root[data-theme="dark"] .default-quick-model-control .model-picker-trigger:hover:not(:disabled) .model-picker-value strong,
 :root[data-theme="dark"] .quick-model-picker .model-picker-trigger:hover:not(:disabled) .model-picker-value strong { color: var(--dark-blue); }
-:root[data-theme="dark"] .placeholder-value { color: var(--dark-blue); }
+
 :root[data-theme="dark"] .segmented-control { background: var(--dark-field); border-color: #425164; }
 :root[data-theme="dark"] .segmented-control button { color: #b2c1d0; }
 :root[data-theme="dark"] .segmented-control button:hover { color: var(--theme-primary-strong); }
