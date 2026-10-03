@@ -8,8 +8,9 @@ import xiaomiMimoIcon from "./assets/providers/xiaomi-mimo.svg";
 import zhipuIcon from "./assets/providers/zhipu.svg";
 
 export type SettingsPage = "providers" | "generic" | "preferences" | "shortcuts" | "proxy" | "about";
-export type ProviderTranslationResult = { providerId: ProviderId; model: string; revision?: number; translation?: string | null; error?: string | null };
-export type Translation = { source: string; results: ProviderTranslationResult[]; requestId?: number };
+export type ProviderTranslationResult = { providerId: ProviderId; model: string; targetLanguage?: TargetLanguage; revision?: number; translation?: string | null; error?: string | null };
+export type TargetLanguage = "zh" | "en";
+export type Translation = { source: string; targetLanguage?: TargetLanguage; results: ProviderTranslationResult[]; requestId?: number };
 export type TranslationError = { requestId: number; message: string };
 export type ActiveProviderChanged = { providerId: ProviderId; model: string };
 export type TranslationProvider = {
@@ -224,11 +225,10 @@ export function containsCjk(value: string) {
   return /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(value);
 }
 
-export function translationLanguageClass(source: string) {
-  // The native translation target uses the same direction rule: any CJK in
-  // the source translates to English; otherwise the target is Chinese. Base
-  // typography on that direction instead of acronyms inside the translation.
-  return containsCjk(source)
+export function translationLanguageClass(source: string, targetLanguage?: TargetLanguage) {
+  // Use the batch's actual target, including manual overrides. The fallback
+  // supports legacy snapshots that did not carry a target language.
+  return (targetLanguage ? targetLanguage === "en" : containsCjk(source))
     ? "translation-english"
     : "translation-chinese";
 }

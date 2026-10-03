@@ -9,9 +9,11 @@ export type ThemeMode = "light" | "dark" | "system";
 export type AccentColor = "blue" | "purple" | "green" | "orange" | "rose";
 export type ProxyMode = "system" | "disabled" | "custom";
 export type ProxyType = "http" | "https" | "socks4" | "socks5";
+export type TranslationDirection = "auto" | "zh" | "en";
 type UserPreferences = {
   autoSelection: boolean;
   keepOnTop: boolean;
+  translationDirection: TranslationDirection;
   quickTranslateProvider: ProviderId | null;
   quickTranslateModel: string | null;
   themeMode: ThemeMode;
@@ -35,6 +37,7 @@ type UserPreferences = {
 const DEFAULT_USER_PREFERENCES: UserPreferences = {
   autoSelection: true,
   keepOnTop: false,
+  translationDirection: "auto",
   quickTranslateProvider: null,
   quickTranslateModel: null,
   themeMode: "system",
@@ -93,6 +96,7 @@ function normalizePreferences(stored: unknown, base: UserPreferences): UserPrefe
   const next = { ...base };
   if (!stored || typeof stored !== "object" || Array.isArray(stored)) return next;
   const enums: Partial<Record<keyof UserPreferences, readonly string[]>> = {
+    translationDirection: ["auto", "zh", "en"],
     themeMode: ["light", "dark", "system"], accentColor: ["blue", "purple", "green", "orange", "rose"],
     proxyMode: ["system", "disabled", "custom"], proxyType: ["http", "https", "socks4", "socks5"],
   };
@@ -306,6 +310,7 @@ export function useUserPreferences() {
   return {
     autoSelection: preferences.autoSelection,
     keepOnTop: preferences.keepOnTop,
+    translationDirection: preferences.translationDirection,
     quickTranslateProvider: preferences.quickTranslateProvider,
     quickTranslateModel: preferences.quickTranslateModel,
     themeMode: preferences.themeMode,
@@ -328,6 +333,7 @@ export function useUserPreferences() {
     providerOrder: preferences.providerOrder,
     setAutoSelection: (value: boolean) => updatePreference("autoSelection", value),
     setKeepOnTop: (value: boolean) => updatePreference("keepOnTop", value),
+    setTranslationDirection: (value: TranslationDirection) => updatePreference("translationDirection", value),
     setQuickTranslateProvider: (value: ProviderId | null) => updatePreference("quickTranslateProvider", value),
     setQuickTranslateModel: (value: string | null) => updatePreference("quickTranslateModel", value),
     setThemeMode: (value: ThemeMode) => updatePreference("themeMode", value),

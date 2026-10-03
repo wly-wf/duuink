@@ -88,6 +88,8 @@
 :root[data-theme="dark"] .provider-card.is-active.is-open { color: var(--ink); background: var(--dark-panel); border-color: var(--line); box-shadow: 0 8px 26px rgba(4, 8, 14, .13); }
 :root[data-theme="dark"] .provider-card { background: #1e252f; border-color: #303b48; }
 :root[data-theme="dark"] .provider-header:hover { background: rgba(160, 195, 238, .065); }
+:root[data-theme="dark"] .provider-direction-button { color: var(--muted); }
+:root[data-theme="dark"] .provider-direction-button:hover:not(:disabled),
 :root[data-theme="dark"] .provider-refresh-button:hover:not(:disabled),
 :root[data-theme="dark"] .provider-collapse-button:hover { background: rgba(160, 195, 238, .1); }
 :root[data-theme="dark"] .quick-translate-page .input-card { border-color: #3a495a; box-shadow: 0 12px 26px rgba(4, 9, 17, .2); }

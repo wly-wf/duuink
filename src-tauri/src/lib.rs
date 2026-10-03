@@ -6,6 +6,8 @@ mod translation_quality;
 mod translation_runtime;
 mod single_instance;
 mod translation_api;
+mod translation_direction;
+use translation_direction::{TargetLanguage, TranslationDirection};
 use translation_api::*;
 #[cfg(test)]
 mod translation_live_tests;
@@ -152,6 +154,7 @@ mod regression_tests;
 #[serde(rename_all = "camelCase")]
 struct TranslationBatch {
     source: String,
+    target_language: TargetLanguage,
     request_id: u64,
     results: Vec<ProviderTranslation>,
 }
@@ -161,19 +164,21 @@ struct TranslationBatch {
 struct ProviderTranslation {
     provider_id: String,
     model: String,
+    target_language: TargetLanguage,
     revision: u64,
     translation: Option<String>,
     error: Option<String>,
 }
 
 impl TranslationBatch {
-    fn begin_model_refresh(&mut self, provider: &str, model: &str) -> Result<u64, String> {
+    fn begin_model_refresh(&mut self, provider: &str, model: &str, language: Option<TargetLanguage>) -> Result<u64, String> {
         let target = self.results.iter_mut().find(|result| result.provider_id == provider && result.model == model)
             .ok_or("未找到要重新翻译的模型。")?;
-        if target.translation.is_none() && target.error.is_none() {
+        if language.is_none() && target.translation.is_none() && target.error.is_none() {
             return Err("该模型正在翻译，请稍候。".into());
         }
         target.revision += 1;
+        if let Some(language) = language { target.target_language = language; }
         target.translation = None;
         target.error = None;
         Ok(target.revision)
@@ -259,6 +264,8 @@ struct UserPreferences {
     auto_selection: bool,
     keep_on_top: bool,
     #[serde(default)]
+    translation_direction: TranslationDirection,
+    #[serde(default)]
     quick_translate_provider: Option<String>,
     #[serde(default)]
     quick_translate_model: Option<String>,
@@ -305,6 +312,7 @@ impl Default for UserPreferences {
         Self {
             auto_selection: true,
             keep_on_top: false,
+            translation_direction: TranslationDirection::Auto,
             quick_translate_provider: None,
             quick_translate_model: None,
             theme_mode: ThemeMode::System,
@@ -1161,6 +1169,7 @@ async fn translate_and_display(
         return Err("单次翻译最多支持 12,000 个字符。".to_string());
     }
     let request_preferences = current_preferences(&app);
+    let target_language = request_preferences.translation_direction.resolve(&source);
     let enabled_providers = apply_provider_order(
         tauri::async_runtime::spawn_blocking(enabled_providers_sync).await.map_err(|error| error.to_string())?,
         &request_preferences.provider_order,
@@ -1187,27 +1196,27 @@ async fn translate_and_display(
                     let models = match requested_model.as_ref() {
                         Some(model) if config.models.contains(model) => vec![model.clone()],
                         Some(model) => {
-                            errors.push(ProviderTranslation { revision: 0, provider_id: provider, model: model.clone(), translation: None, error: Some("所选模型未配置，请重新选择。".into()) });
+                            errors.push(ProviderTranslation { target_language, revision: 0, provider_id: provider, model: model.clone(), translation: None, error: Some("所选模型未配置，请重新选择。".into()) });
                             continue;
                         }
                         None => config.models.clone(),
                     };
                     targets.extend(models.into_iter().map(|model| (provider.clone(), model, config.clone())));
                 }
-                Err(error) => errors.push(ProviderTranslation {
-                    revision: 0,
-                    provider_id: provider, model: requested_model.clone().unwrap_or_default(),
-                    translation: None, error: Some(error),
-                }),
+                Err(error) => {
+                    errors.push(ProviderTranslation { target_language, revision: 0, provider_id: provider,
+                        model: requested_model.clone().unwrap_or_default(), translation: None, error: Some(error) });
+                }
             }
         }
         (targets, errors)
     }).await.map_err(|error| error.to_string())?;
     initial_results.extend(targets.iter().map(|(provider, model, _)| ProviderTranslation {
+        target_language,
         revision: 0,
         provider_id: provider.clone(), model: model.clone(), translation: None, error: None,
     }));
-    let pending_result = TranslationBatch { source: source.clone(), request_id, results: initial_results };
+    let pending_result = TranslationBatch { source: source.clone(), target_language, request_id, results: initial_results };
     {
         let latest = app.state::<LatestTranslation>();
         let mut latest = latest.lock().unwrap_or_else(|error| error.into_inner());
@@ -1250,10 +1259,11 @@ async fn translate_and_display(
         let task = tokio::spawn(async move {
             let _permit = permits.acquire_owned().await.map_err(|error| error.to_string())?;
             let result = match request_translation_with_config(
-                task_provider, task_model, request_text, task_preferences, config,
+                task_provider, task_model, request_text, task_preferences, config, target_language,
             ).await {
                 Ok(result) => result,
                 Err(error) => ProviderTranslation {
+                    target_language,
                     revision: 0,
                     provider_id: provider, model, translation: None, error: Some(error),
                 },
@@ -1261,19 +1271,24 @@ async fn translate_and_display(
             publish_provider_result(&task_app, request_id, &result);
             Ok::<_, String>(result)
         });
-        app.state::<translation_runtime::TranslationRuntime>().track(request_id, task.abort_handle());
+        app.state::<translation_runtime::TranslationRuntime>().track(request_id, &identity.0, &identity.1, 0, task.abort_handle());
         pending.push((identity, task));
     }
     for ((provider, model), task) in pending {
         match task.await {
             Ok(Ok(_)) => {},
             Ok(Err(error)) => {
-                let result = ProviderTranslation { revision: 0, provider_id: provider, model, translation: None, error: Some(error) };
+                let result = ProviderTranslation { target_language, revision: 0, provider_id: provider, model, translation: None, error: Some(error) };
                 publish_provider_result(&app, request_id, &result);
             },
-            Err(error) if error.is_cancelled() => return Err("翻译已被更新的请求替代。".into()),
+            Err(error) if error.is_cancelled() => {
+                // A direction change supersedes only this model; the rest of the batch continues.
+                if !get_latest_translation(app.clone()).is_some_and(|batch| batch.request_id == request_id) {
+                    return Err("翻译已被更新的请求替代。".into());
+                }
+            },
             Err(error) => {
-                let result = ProviderTranslation { revision: 0, provider_id: provider, model, translation: None, error: Some(format!("翻译任务失败：{error}")) };
+                let result = ProviderTranslation { target_language, revision: 0, provider_id: provider, model, translation: None, error: Some(format!("翻译任务失败：{error}")) };
                 publish_provider_result(&app, request_id, &result);
             },
         }
@@ -1290,7 +1305,16 @@ async fn translate_text(app: AppHandle, text: String, provider: Option<String>, 
 }
 
 #[tauri::command]
+async fn change_translation_target(app: AppHandle, request_id: u64, provider: String, model: String, target_language: TargetLanguage) -> Result<TranslationBatch, String> {
+    retranslate_model_with_target(app, request_id, provider, model, Some(target_language)).await
+}
+
+#[tauri::command]
 async fn retranslate_model(app: AppHandle, request_id: u64, provider: String, model: String) -> Result<TranslationBatch, String> {
+    retranslate_model_with_target(app, request_id, provider, model, None).await
+}
+
+async fn retranslate_model_with_target(app: AppHandle, request_id: u64, provider: String, model: String, language: Option<TargetLanguage>) -> Result<TranslationBatch, String> {
     let config = tauri::async_runtime::spawn_blocking({
         let provider = provider.clone();
         move || {
@@ -1309,32 +1333,36 @@ async fn retranslate_model(app: AppHandle, request_id: u64, provider: String, mo
         let batch = latest.as_ref().filter(|batch| batch.request_id == request_id)
             .ok_or("翻译结果已更新，请重试。")?;
         let mut pending = batch.clone();
-        pending.begin_model_refresh(&provider, &model)?;
+        pending.begin_model_refresh(&provider, &model, language)?;
         *latest = Some(pending.clone());
         pending
     };
     app.emit("translation-started", &pending).map_err(|error| error.to_string())?;
-    let revision = pending.results.iter().find(|result| result.provider_id == provider && result.model == model)
-        .expect("refresh target exists").revision;
+    let target = pending.results.iter().find(|result| result.provider_id == provider && result.model == model)
+        .expect("refresh target exists");
+    let revision = target.revision;
     let source = pending.source.clone();
+    let target_language = target.target_language;
     let preferences = current_preferences(&app);
     let permits = app.state::<translation_runtime::TranslationRuntime>().permits.clone();
     let identity = (provider.clone(), model.clone());
     let task = tokio::spawn(async move {
         let _permit = permits.acquire_owned().await.map_err(|error| error.to_string())?;
-        let mut result = request_translation_with_config(provider.clone(), model.clone(), source, preferences, config).await
-            .unwrap_or_else(|error| ProviderTranslation { revision: 0, provider_id: provider, model, translation: None, error: Some(error) });
+        let mut result = request_translation_with_config(provider.clone(), model.clone(), source, preferences, config, target_language).await
+            .unwrap_or_else(|error| ProviderTranslation { target_language, revision: 0, provider_id: provider, model, translation: None, error: Some(error) });
         result.revision = revision;
         Ok::<_, String>(result)
     });
-    app.state::<translation_runtime::TranslationRuntime>().track(request_id, task.abort_handle());
+    app.state::<translation_runtime::TranslationRuntime>().track(request_id, &identity.0, &identity.1, revision, task.abort_handle());
     let translated = match task.await {
         Ok(Ok(result)) => result,
         Ok(Err(error)) => ProviderTranslation {
+            target_language,
             revision, provider_id: identity.0, model: identity.1, translation: None, error: Some(error),
         },
         Err(error) if error.is_cancelled() => return Err("翻译已被更新的请求替代。".into()),
         Err(error) => ProviderTranslation {
+            target_language,
             revision, provider_id: identity.0, model: identity.1, translation: None,
             error: Some(format!("翻译任务失败：{error}")),
         },
@@ -1706,6 +1734,10 @@ async fn set_user_preference(
         let mut updated = current_preferences(&update_app);
         let old_shortcut = updated.selection_shortcut.clone();
         match preference.as_str() {
+            "translationDirection" => {
+                updated.translation_direction = serde_json::from_value(value)
+                    .map_err(|_| "翻译方向必须是智能中英互译、中文或英文。")?;
+            }
             "toggleAutoSelection" => updated.auto_selection = !updated.auto_selection,
             "selectionShortcut" => {
                 let value = value.as_str().ok_or("快捷键格式错误。")?;
@@ -2479,6 +2511,7 @@ pub fn run() {
             autostart::get_autostart,
             autostart::set_autostart,
             translate_text,
+            change_translation_target,
             retranslate_model,
             get_latest_translation,
             translate_selection_float,

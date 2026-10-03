@@ -1,4 +1,5 @@
 import { mergeTranslationSnapshot } from "./translationSnapshots";
+import type { TargetLanguage } from "./providerCatalog";
 import type { ProviderId } from "./providerTypes";
 import { isTauriDesktop, nativeInvoke, useUserPreferences } from "./useUserPreferences";
 import { useEffect, useRef, useState } from "react";
@@ -24,6 +25,8 @@ export function MainWindow() {
   const [quickTranslateProviderId, setQuickTranslateProviderId] = useState<ProviderId>(DEFAULT_PROVIDER_ID);
   const [quickTranslateModelName, setQuickTranslateModelName] = useState(SETTINGS_PROVIDERS[0].model);
   const [loading, setLoading] = useState(false);
+  const [switchingResultKeys, setSwitchingResultKeys] = useState<string[]>([]);
+  const directionChangeRequests = useRef(new Map<string, { revision: number }>());
   const [refreshingResultKeys, setRefreshingResultKeys] = useState<string[]>([]);
   const refreshingRequests = useRef(new Set<string>());
   const [expandedProviderIds, setExpandedProviderIds] = useState<string[]>([DEFAULT_PROVIDER_ID]);
@@ -121,6 +124,12 @@ export function MainWindow() {
     const merged = mergeTranslationSnapshot(snapshotRef.current, snapshot);
     if (merged === snapshotRef.current) return;
     snapshotRef.current = merged;
+    // Unlock each model as soon as its new revision is accepted, even while it is translating.
+    for (const [key, pending] of directionChangeRequests.current) {
+      const row = merged.results.find((item) => `${merged.requestId}:${translationResultKey(item)}` === key);
+      if (!row || (row.revision ?? 0) > pending.revision) directionChangeRequests.current.delete(key);
+    }
+    setSwitchingResultKeys([...directionChangeRequests.current.keys()]);
     const orderedSnapshot = { ...merged, results: orderProviderResults(merged.results, providerOrderRef.current) };
     const providerId = orderedSnapshot.results[0]?.providerId ?? DEFAULT_PROVIDER_ID;
     setActiveProviderId(providerId);
@@ -279,6 +288,29 @@ export function MainWindow() {
     }
   }
 
+  async function switchTarget(providerId: ProviderId, model: string, targetLanguage: TargetLanguage) {
+    if (!result?.requestId) return;
+    const requestId = result.requestId;
+    const resultKey = translationResultKey({ providerId, model });
+    const switchKey = `${requestId}:${resultKey}`;
+    const row = result.results.find((item) => translationResultKey(item) === resultKey);
+    if (!row || directionChangeRequests.current.has(switchKey) || row.targetLanguage === targetLanguage) return;
+    const pending = { revision: row.revision ?? 0 };
+    directionChangeRequests.current.set(switchKey, pending);
+    setSwitchingResultKeys([...directionChangeRequests.current.keys()]);
+    setNotice("");
+    try {
+      const translated = await nativeInvoke<Translation>("change_translation_target", { requestId, provider: providerId, model, targetLanguage });
+      applyTranslationSnapshot(translated);
+    } catch (error) {
+      if (directionChangeRequests.current.get(switchKey) === pending && latestRequestId.current === requestId
+          && !String(error).includes("已被更新的请求替代")) setNotice(String(error));
+    } finally {
+      if (directionChangeRequests.current.get(switchKey) === pending) directionChangeRequests.current.delete(switchKey);
+      setSwitchingResultKeys([...directionChangeRequests.current.keys()]);
+    }
+  }
+
   async function refreshModel(providerId: ProviderId, model: string) {
     if (!result?.requestId) return;
     const requestId = result.requestId;
@@ -369,11 +401,31 @@ export function MainWindow() {
             const provider = { ...providerDefinition, model: providerResult.model || providerDefinition.model };
             const resultKey = translationResultKey(providerResult);
             const isOpen = expandedProviderIds.includes(resultKey);
+            const targetLanguage = providerResult.targetLanguage ?? result.targetLanguage ?? (containsCjk(result.source) ? "en" : "zh");
+            const switching = switchingResultKeys.includes(`${result.requestId}:${resultKey}`);
+            const directionLabel = `当前译为${targetLanguage === "zh" ? "中文" : "英文"}，切换为${targetLanguage === "zh" ? "英文" : "中文"}（仅此模型）`;
             return <article className={`provider-card ${isOpen ? "is-open" : "is-closed"} is-active`} key={resultKey}>
               <div className="provider-card-header">
                 <button className="provider-header" onClick={() => setExpandedProviderIds((ids) => isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey])} aria-expanded={isOpen}>
                   <ProviderIcon provider={provider} />
                   <span className="provider-heading"><strong>{provider.model}/{provider.vendor}</strong></span>
+                </button>
+                <button className="provider-direction-button" type="button"
+                  aria-label={`${provider.vendor} 的 ${provider.model}：${directionLabel}`}
+                  aria-busy={switching}
+                  disabled={switching || !result.requestId}
+                  title={switching ? "正在切换翻译方向…" : directionLabel}
+                  onClick={() => void switchTarget(providerResult.providerId, providerResult.model, targetLanguage === "zh" ? "en" : "zh")}
+                >
+                  {/* Lucide Languages, ISC license; see assets/ui/NOTICE.md. */}
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m5 8 6 6" />
+                    <path d="m4 14 6-6 2-3" />
+                    <path d="M2 5h12" />
+                    <path d="M7 2h1" />
+                    <path d="m22 22-5-10-5 10" />
+                    <path d="M14 18h6" />
+                  </svg>
                 </button>
                 <button className="provider-refresh-button" type="button" onClick={() => void refreshModel(providerResult.providerId, providerResult.model)} disabled={(!providerResult.translation && !providerResult.error) || refreshingResultKeys.includes(`${result.requestId}:${resultKey}`)} aria-label={`重新翻译 ${provider.vendor} 的 ${provider.model}`} title="重新翻译"><ModelRefreshIcon /></button>
                 <button className="provider-collapse-button" type="button" onClick={() => setExpandedProviderIds((ids) => isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey])} aria-label={`${isOpen ? "收起" : "展开"} ${provider.vendor} 的 ${provider.model}`} aria-expanded={isOpen}><Icon name="chevron" /></button>
@@ -384,7 +436,7 @@ export function MainWindow() {
                   {providerResult.translation
                     ? <div className="translation-reveal" key={providerResult.translation}>
                       <div className="translation-reveal-inner">
-                        <ExpandableText kind="translation" text={providerResult.translation} textClassName={translationLanguageClass(result.source)} />
+                        <ExpandableText kind="translation" text={providerResult.translation} textClassName={translationLanguageClass(result.source, targetLanguage)} />
                       </div>
                     </div>
                     : <div className="provider-placeholder" role="status" aria-live="polite"><span className="placeholder-dot" />{providerResult.error ?? (loading ? "翻译中…" : "翻译失败")}</div>}

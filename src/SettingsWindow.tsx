@@ -9,6 +9,7 @@ import { useLongPressReorder } from "./useLongPressReorder";
 import appIcon from "../src-tauri/icons/tray-icon.svg";
 import projectLicense from "../LICENSE?raw";
 import providerNotices from "./assets/providers/NOTICE.md?raw";
+import uiNotices from "./assets/ui/NOTICE.md?raw";
 import { type SettingsPage, type SettingsProvider, type ProviderDraft, type ProviderConfigResponse, type ConnectionState, type ModelChoice, APP_VERSION, PROJECT_LINKS, settingsProvider, SETTINGS_PROVIDERS, GENERIC_PROVIDERS, ALL_SETTINGS_PROVIDERS, createProviderDrafts, uniqueModels, withCustomProviderIdentity, modelsFromConfig, draftFromConfig, modelChoiceKey, orderProviders } from "./providerCatalog";
 import { ProviderIcon, ModelPicker, InlineSelect, SegmentedControl, AccentColorPicker, FontSizeStepper, preferenceNoticeMessage, Icon, SearchIcon, ModelAddIcon, ModelRefreshIcon, DeleteIcon, AvailableModelsDialog, SettingsNavIcon, AboutIcon, ApiKeyInput, useDialogLifecycle } from "./sharedUI";
 import { useWindowDrag } from "./useWindowDrag";
@@ -53,6 +54,7 @@ export function SettingsWindow() {
   const [connectionState, setConnectionState] = useState<ConnectionState>({ providerId: null, status: "idle", message: "" });
   const {
     quickTranslateProvider, quickTranslateModel,
+    translationDirection, setTranslationDirection,
     selectionShortcut,
     sourceFont, translationFont, setSourceFont, setTranslationFont, fontError,
     themeMode, accentColor, sourceFontSize, translationFontSize, proxyMode, proxyType, proxyHost, proxyPort,
@@ -827,6 +829,14 @@ export function SettingsWindow() {
         <header className="preferences-section-heading"><h2 id="preferences-general-title">偏好</h2></header>
         <div className="preferences-section-rows">
           <div className="default-quick-model-card"><div className="default-quick-model-copy"><strong>默认快速翻译模型</strong></div><div className="default-quick-model-control">{renderQuickModelTrigger(defaultModelChoices)}</div></div>
+          <div className="preference-setting-row direction-setting-row">
+            <div><strong>新任务默认方向</strong><p>智能判断中英互译，混合不明确时译为中文。每个模型可单独切换。</p></div>
+            <select aria-label="新任务默认方向" value={translationDirection} onChange={(event) => setTranslationDirection(event.target.value as "auto" | "zh" | "en")}>
+              <option value="auto">智能中英互译</option>
+              <option value="zh">始终译成中文</option>
+              <option value="en">始终译成英文</option>
+            </select>
+          </div>
           <div className="appearance-setting-row"><div><strong>颜色模式</strong></div><SegmentedControl ariaLabel="颜色模式" value={themeMode} options={[{ value: "light", label: "浅色", icon: "light" }, { value: "dark", label: "深色", icon: "dark" }, { value: "system", label: "跟随系统", icon: "system" }]} onChange={(value) => setThemeMode(value as ThemeMode)} /></div>
           <div className="accent-color-setting-row"><div><strong>主题色</strong></div><AccentColorPicker value={accentColor} onChange={setAccentColor} /></div>
         </div>
@@ -910,6 +920,7 @@ export function SettingsWindow() {
         <div className="about-license-content" role="region" aria-label="开源许可与第三方声明正文" tabIndex={0}>
           <section className="about-license-section"><h3>项目许可证</h3><LegalNotice text={projectLicense} /></section>
           <section className="about-license-section"><LegalNotice text={providerNotices} /></section>
+          <section className="about-license-section"><LegalNotice text={uiNotices} /></section>
         </div>
       </details>
     </div>;

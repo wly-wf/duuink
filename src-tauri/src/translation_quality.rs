@@ -82,6 +82,10 @@ mod tests {
     }
 
     fn mock_translation(source: &str, replies: &[&str]) -> (Result<crate::ProviderTranslation, String>, Vec<serde_json::Value>) {
+        mock_translation_to(source, replies, crate::translation_direction::detect_target(source))
+    }
+
+    fn mock_translation_to(source: &str, replies: &[&str], target: crate::TargetLanguage) -> (Result<crate::ProviderTranslation, String>, Vec<serde_json::Value>) {
         use std::io::{Read, Write};
         use std::net::TcpListener;
         use std::time::{Duration, Instant};
@@ -133,8 +137,27 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let result = runtime.block_on(crate::request_translation_with_config(
             "openai".into(), "mock".into(), source.into(), crate::UserPreferences::default(), config,
+            target,
         ));
         (result, server.join().unwrap())
+    }
+
+    #[test]
+    fn explicit_target_controls_prompt_and_quality_check_for_mixed_source() {
+        let source = "Please click 确定 to continue.";
+        for (target, reply) in [
+            (crate::TargetLanguage::Chinese, "请点击确定以继续。"),
+            (crate::TargetLanguage::English, "Please click Confirm to continue."),
+        ] {
+            let (result, requests) = mock_translation_to(source, &[reply], target);
+            assert_eq!(result.unwrap().translation.as_deref(), Some(reply));
+            assert_eq!(requests.len(), 1);
+            let system = requests[0]["messages"][0]["content"].as_str().unwrap();
+            let user = requests[0]["messages"][1]["content"].as_str().unwrap();
+            assert!(system.contains(&format!("Translate completely into {}", target.prompt_name())));
+            assert!(user.contains(source));
+            assert!(user.contains("Do not reverse the direction for individual sentences"));
+        }
     }
 
     #[test]

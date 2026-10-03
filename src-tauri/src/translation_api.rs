@@ -48,11 +48,12 @@ pub(crate) async fn request_translation_with_config(
     text: String,
     preferences: UserPreferences,
     config: StoredProviderConfig,
+    target_language: crate::TargetLanguage,
 ) -> Result<ProviderTranslation, String> {
-    let target = translation_target(&text);
+    let target = target_language.prompt_name();
     let client = build_http_client(&preferences, Duration::from_secs(30))?;
     let endpoint = api_endpoint(&config.base_url, "chat/completions")?;
-    let prompt = translation_prompt(&text, target);
+    let prompt = format!("{}\n\nFor mixed-language input, produce one coherent text in {target}. Preserve prose already in {target} where possible, making only contextual adjustments needed for fluency. Do not reverse the direction for individual sentences.", translation_prompt(&text, target));
     let mut body = serde_json::json!({
         "model": model,
         "messages": [
@@ -80,7 +81,8 @@ pub(crate) async fn request_translation_with_config(
         if !status.is_success() {
             let detail = error_detail(response).await;
             return Ok(ProviderTranslation {
-            revision: 0,
+                target_language,
+                revision: 0,
                 provider_id: provider,
                 model,
                 translation: None,
@@ -91,6 +93,7 @@ pub(crate) async fn request_translation_with_config(
             Ok(payload) => payload,
             Err(error) => {
                 return Ok(ProviderTranslation {
+                    target_language,
                     revision: 0,
                     provider_id: provider,
                     model,
@@ -110,6 +113,7 @@ pub(crate) async fn request_translation_with_config(
             continue;
         }
         return Ok(ProviderTranslation {
+            target_language,
             revision: 0,
             provider_id: provider,
             model,
@@ -374,12 +378,9 @@ pub(crate) async fn fetch_models(
     parse_model_ids(provider, &payload)
 }
 
+#[cfg(test)]
 pub(crate) fn translation_target(text: &str) -> &'static str {
-    if text.chars().any(is_cjk_character) {
-        "English"
-    } else {
-        "Simplified Chinese"
-    }
+    crate::translation_direction::detect_target(text).prompt_name()
 }
 
 pub(crate) fn is_cjk_character(character: char) -> bool {

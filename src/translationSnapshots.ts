@@ -14,11 +14,12 @@ export function mergeTranslationSnapshot(current: Translation | null, incoming: 
     if (previousRevision !== incomingRevision) return previousRevision > incomingRevision ? existing : result;
     return existing.translation || existing.error ? existing : result;
   });
-  const unchanged = current.source === incoming.source && results.length === current.results.length
+  const unchanged = current.source === incoming.source && current.targetLanguage === incoming.targetLanguage && results.length === current.results.length
     && results.every((result, index) => {
       const previous = current.results[index];
       return translationResultKey(previous) === translationResultKey(result)
-        && previous.revision === result.revision && previous.translation === result.translation && previous.error === result.error;
+        && previous.revision === result.revision && previous.targetLanguage === result.targetLanguage
+        && previous.translation === result.translation && previous.error === result.error;
     });
   return unchanged ? current : { ...incoming, results };
 }

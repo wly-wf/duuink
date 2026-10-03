@@ -5,6 +5,21 @@ use crate::{
 };
 
 #[test]
+fn translation_direction_migrates_and_persists_without_altering_other_preferences() {
+    let mut value = serde_json::json!({ "autoSelection": false, "keepOnTop": true, "sourceFontSize": 18 });
+    let legacy: UserPreferences = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(legacy.translation_direction, TranslationDirection::Auto);
+    for direction in ["auto", "zh", "en"] {
+        value["translationDirection"] = serde_json::json!(direction);
+        let preferences: UserPreferences = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&preferences).unwrap()["translationDirection"], direction);
+        assert!(!preferences.auto_selection);
+        assert!(preferences.keep_on_top);
+        assert_eq!(preferences.source_font_size, 18);
+    }
+}
+
+#[test]
 fn selection_shortcut_defaults_and_persists_without_changing_existing_preferences() {
     let mut value = serde_json::json!({ "autoSelection": false, "keepOnTop": true, "sourceFontSize": 18 });
     let legacy: UserPreferences = serde_json::from_value(value.clone()).unwrap();
@@ -592,17 +607,20 @@ fn provider_order_sorts_matches_and_stably_appends_unlisted_providers() {
 fn model_refresh_preserves_in_flight_results_and_rejects_old_revisions() {
     let row = |provider: &str, text: Option<&str>| ProviderTranslation {
         provider_id: provider.into(), model: "same-model".into(), revision: 0,
+        target_language: TargetLanguage::Chinese,
         translation: text.map(str::to_string), error: None,
     };
     let mut batch = TranslationBatch {
         source: "hello".into(), request_id: 42,
+        target_language: TargetLanguage::Chinese,
         results: vec![row("fast", Some("old")), row("ready", Some("ready")), row("slow", None)],
     };
-    assert_eq!(batch.begin_model_refresh("fast", "same-model").unwrap(), 1);
+    assert_eq!(batch.begin_model_refresh("fast", "same-model", None).unwrap(), 1);
     assert_eq!(batch.request_id, 42);
-    assert!(batch.begin_model_refresh("fast", "same-model").is_err());
-    assert!(batch.begin_model_refresh("slow", "same-model").is_err());
-    assert_eq!(batch.begin_model_refresh("ready", "same-model").unwrap(), 1);
+    assert_eq!(batch.target_language, TargetLanguage::Chinese);
+    assert!(batch.begin_model_refresh("fast", "same-model", None).is_err());
+    assert!(batch.begin_model_refresh("slow", "same-model", None).is_err());
+    assert_eq!(batch.begin_model_refresh("ready", "same-model", None).unwrap(), 1);
     assert!(!batch.apply_model_result(&row("fast", Some("late old result"))));
     assert!(batch.apply_model_result(&row("slow", Some("slow completed"))));
     let mut refreshed = row("fast", Some("new"));
@@ -610,13 +628,46 @@ fn model_refresh_preserves_in_flight_results_and_rejects_old_revisions() {
     assert!(batch.apply_model_result(&refreshed));
     assert_eq!(batch.results[0].translation.as_deref(), Some("new"));
     assert_eq!(batch.results[2].translation.as_deref(), Some("slow completed"));
-    assert_eq!(batch.begin_model_refresh("fast", "same-model").unwrap(), 2);
+    assert_eq!(batch.begin_model_refresh("fast", "same-model", None).unwrap(), 2);
     assert!(!batch.apply_model_result(&refreshed));
     refreshed.revision = 2;
     refreshed.translation = None;
     refreshed.error = Some("retry failed".into());
     assert!(batch.apply_model_result(&refreshed));
-    assert_eq!(batch.begin_model_refresh("fast", "same-model").unwrap(), 3);
+    assert_eq!(batch.begin_model_refresh("fast", "same-model", None).unwrap(), 3);
+}
+
+#[test]
+fn direction_switch_is_per_model_and_refresh_retains_its_own_language() {
+    let row = |provider: &str, model: &str, text: Option<&str>| ProviderTranslation {
+        provider_id: provider.into(), model: model.into(), revision: 0,
+        target_language: TargetLanguage::Chinese, translation: text.map(str::to_string), error: None,
+    };
+    let mut batch = TranslationBatch {
+        source: "Please click 确定".into(), request_id: 42, target_language: TargetLanguage::Chinese,
+        results: vec![row("a", "same", None), row("b", "same", Some("已有译文")), row("a", "other", None)],
+    };
+    let original = batch.clone();
+    assert_eq!(batch.begin_model_refresh("a", "same", Some(TargetLanguage::English)).unwrap(), 1);
+    assert_eq!(batch.request_id, original.request_id);
+    assert_eq!(batch.source, original.source);
+    assert_eq!(batch.results[0].target_language, TargetLanguage::English);
+    for index in [1, 2] {
+        assert_eq!(serde_json::to_value(&batch.results[index]).unwrap(), serde_json::to_value(&original.results[index]).unwrap());
+    }
+    assert!(!batch.apply_model_result(&row("a", "same", Some("过期中文"))));
+    assert!(batch.apply_model_result(&row("a", "other", Some("其他模型完成"))));
+    let mut translated = batch.results[0].clone();
+    translated.translation = Some("Please click Confirm".into());
+    assert!(batch.apply_model_result(&translated));
+    assert_eq!(batch.begin_model_refresh("a", "same", None).unwrap(), 2);
+    assert_eq!(batch.results[0].target_language, TargetLanguage::English);
+    assert_eq!(batch.begin_model_refresh("a", "same", Some(TargetLanguage::Chinese)).unwrap(), 3);
+    assert!(!batch.apply_model_result(&translated));
+    assert_eq!(batch.results[0].target_language, TargetLanguage::Chinese);
+    let before_missing = serde_json::to_value(&batch).unwrap();
+    assert!(batch.begin_model_refresh("missing", "same", Some(TargetLanguage::English)).is_err());
+    assert_eq!(serde_json::to_value(&batch).unwrap(), before_missing);
 }
 
 #[test]
