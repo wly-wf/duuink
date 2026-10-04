@@ -1,6 +1,6 @@
 import type { SettingsProviderId } from "./providerTypes";
 import { type ThemeMode, type AccentColor, clampFontSize, nativeInvoke } from "./useUserPreferences";
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { type SettingsProvider, type ModelChoice, PROVIDER_IMAGE_ICONS, withCustomProviderIdentity, translationProvider, ACCENT_COLOR_OPTIONS } from "./providerCatalog";
 
 // GitHub mark from Simple Icons 16.28.0 (CC0-1.0).
@@ -66,7 +66,7 @@ export function ApiKeyInput({ id, value, onChange, placeholder = "", required = 
 }) {
   const [visible, setVisible] = useState(false);
   return <div className="api-key-input-wrap">
-    <input id={id} value={value} onChange={(event) => onChange(event.target.value)} type={visible ? "text" : "password"} autoComplete="off" placeholder={placeholder} required={required} />
+    <input autoComplete="off" id={id} value={value} onChange={(event) => onChange(event.target.value)} type={visible ? "text" : "password"} placeholder={placeholder} required={required} />
     <button type="button" className="api-key-toggle" onClick={() => setVisible((current) => !current)} aria-label={visible ? "隐藏 API Key" : "显示 API Key"} title={visible ? "隐藏 API Key" : "显示 API Key"}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-5.5 9.5-5.5 9.5 5.5 9.5 5.5-3.4 5.5-9.5 5.5S2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.5" /></svg></button>
   </div>;
 }
@@ -92,13 +92,37 @@ export function ModelPicker({ value, choices, onChange, ariaLabel, disabled = fa
 
 export function InlineSelect({ value, options, onChange, ariaLabel, disabled = false, showCheck = true }: { value: string; options: string[]; onChange: (value: string) => void; ariaLabel: string; disabled?: boolean; showCheck?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
   const rootRef = useDismissiblePopover(open, () => setOpen(false));
+  const selectedIndex = Math.max(0, options.indexOf(value));
 
-  return <div className={`inline-select${open ? " is-open" : ""}`} ref={rootRef}>
-    <button className="inline-select-trigger" type="button" role="combobox" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} onClick={() => setOpen((current) => !current)}>
+  function choose(option: string) {
+    onChange(option); setOpen(false); triggerRef.current?.focus();
+  }
+
+  return <div className={`inline-select${open ? " is-open" : ""}`} ref={rootRef} onBlur={(event) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+  }} onKeyDown={(event) => {
+    if (disabled || options.length === 0) return;
+    if (event.key === "Tab") { setOpen(false); return; }
+    if (event.key === "Escape") { setOpen(false); triggerRef.current?.focus(); return; }
+    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1
+        : !open ? selectedIndex : (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+      setActiveIndex(next); setOpen(true); triggerRef.current?.focus();
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      if (open) choose(options[activeIndex] ?? options[selectedIndex]);
+      else { setActiveIndex(selectedIndex); setOpen(true); }
+    }
+  }}>
+    <button ref={triggerRef} className="inline-select-trigger" type="button" role="combobox" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined} disabled={disabled || options.length === 0} onClick={() => { setActiveIndex(selectedIndex); setOpen((current) => !current); }}>
       <span>{value}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
     </button>
-    {open && <div className="inline-select-menu" role="listbox" aria-label={ariaLabel}>{options.map((option) => <button className={`inline-select-option${option === value ? " is-selected" : ""}`} type="button" role="option" aria-selected={option === value} key={option} onClick={() => { onChange(option); setOpen(false); }}><span>{option}</span>{showCheck && option === value && <span className="inline-select-check" aria-hidden="true">✓</span>}</button>)}</div>}
+    {open && <div id={listId} className="inline-select-menu" role="listbox" aria-label={ariaLabel}>{options.map((option, index) => <button id={`${listId}-${index}`} tabIndex={-1} className={`inline-select-option${option === value ? " is-selected" : ""}${index === activeIndex ? " is-active" : ""}`} type="button" role="option" aria-selected={option === value} key={option} onMouseEnter={() => setActiveIndex(index)} onClick={() => choose(option)}><span>{option}</span>{showCheck && option === value && <span className="inline-select-check" aria-hidden="true">✓</span>}</button>)}</div>}
   </div>;
 }
 

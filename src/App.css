@@ -209,6 +209,7 @@ textarea:focus, input:focus { outline: 2px solid var(--theme-primary-focus); out
 .secondary:hover { background: #e9ecef; }
 .primary:focus-visible, .secondary:focus-visible, .titlebar-icon-button:focus-visible, .titlebar-quick-action:focus-visible, .settings-window-button:focus-visible, .settings-close-button:focus-visible, .provider-header:focus-visible, .provider-refresh-button:focus-visible, .provider-collapse-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .provider-list { display: grid; gap: 12px; }
+.titlebar-icon-button:disabled { cursor: default; opacity: .5; }
 .provider-card { overflow: hidden; overflow: clip; background: #f0f1f1; border: 1px solid #e9eaeb; border-radius: 11px; transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease; }
 .provider-card.is-active.is-open { background: #fff; border-color: #e7e8e8; box-shadow: 0 5px 16px rgba(35, 39, 42, .055); }
 .provider-card-header { display: flex; align-items: center; }
@@ -517,10 +518,14 @@ textarea:focus, input:focus { outline: 2px solid var(--theme-primary-focus); out
 .preferences-settings-page .font-size-setting-row > div > strong,
 .preferences-settings-page .preference-setting-row > div > strong,
 .preferences-settings-page .font-size-stepper-value { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; font-weight: 400; font-style: normal; letter-spacing: normal; }
-.direction-setting-row select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.direction-setting-row { gap: 16px; }
-.direction-setting-row p { margin: 6px 0 0; max-width: 265px; color: var(--muted); font-size: 11px; line-height: 1.6; }
-.direction-setting-row select { flex-shrink: 0; max-width: 100%; padding: 8px 10px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 12px; }
+.direction-setting-row { gap: 12px 20px; flex-wrap: wrap; }
+.direction-setting-row > div:first-child { flex: 1 1 220px; }
+.direction-setting-row strong { white-space: nowrap; }
+.direction-setting-row > .inline-select { flex: 0 0 124px; width: 124px; max-width: 100%; margin-left: auto; }
+.direction-setting-row .inline-select-trigger { min-height: 38px; padding: 0 9px; gap: 6px; background: #eef2f5; border-color: #e1e7ec; border-radius: 10px; font-size: 13px; }
+.direction-setting-row .inline-select-trigger:hover, .direction-setting-row .inline-select.is-open .inline-select-trigger { background: #e7edf2; border-color: #d4dde5; }
+.direction-setting-row .inline-select-menu { padding: 6px; box-shadow: 0 8px 24px rgba(39, 54, 70, .12); }
+.inline-select-option.is-active { color: var(--theme-primary-strong); background: var(--theme-primary-soft-hover); }
 .segmented-control { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; padding: 3px; background: #eef2f5; border: 1px solid #e1e7ec; border-radius: 10px; }
 .segmented-control button { min-height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; color: #75818c; white-space: nowrap; background: transparent; border: 0; border-radius: 7px; font-size: 12px; font-weight: 700; transition: color .16s ease, background-color .16s ease, box-shadow .16s ease; }
 .theme-mode-icon { width: 15px; height: 15px; flex: 0 0 15px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.3; }
@@ -718,3 +723,49 @@ textarea:focus, input:focus { outline: 2px solid var(--theme-primary-focus); out
 .settings-provider-column .provider-search input { min-height: 0; }
 .settings-provider-column .provider-search input:focus { outline: 0; background: transparent; }
 @media (max-width: 900px) { .settings-provider-page { grid-template-columns: minmax(0, 1fr); } .settings-provider-column { position: static; height: auto; max-height: 260px; } }
+.ocr-settings { min-width: 0; }
+.ocr-engine-row { flex-wrap: wrap; gap: 12px; }
+.preference-setting-row > .ocr-engine-label { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.ocr-status-badge { padding: 3px 9px; border-radius: 6px; color: var(--muted); background: var(--theme-neutral-soft, #f1f3f5); font-size: 11px; font-weight: 500; line-height: 1.6; white-space: nowrap; }
+.ocr-status-badge.is-ready { color: var(--theme-primary-strong); background: var(--theme-primary-soft); }
+.preference-setting-row > .ocr-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ocr-settings .secondary { margin: 0; flex-shrink: 0; white-space: nowrap; }
+.ocr-settings .secondary:disabled { cursor: default; opacity: .5; }
+.ocr-settings p { margin: 6px 0; font-size: 12px; line-height: 1.7; }
+.wechat-ocr-path { display: grid; gap: 8px; margin: 4px 0 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); }
+.wechat-ocr-path label { color: var(--ink); font-size: 12px; }
+.wechat-ocr-path input { width: 100%; min-width: 0; min-height: 42px; height: 42px; margin: 0; padding: 0 13px; box-sizing: border-box; color: #33414e; background: #f2f4f6; border: 1px solid transparent; border-radius: 10px; font-size: 13px; font-weight: 400; line-height: normal; }
+.wechat-ocr-path input:focus { outline: 0; background: #fff; border-color: var(--theme-primary-border); box-shadow: none; }
+.wechat-ocr-path input:disabled { cursor: not-allowed; opacity: .72; }
+.wechat-ocr-path p { margin: 0; color: var(--muted); }
+.wechat-ocr-path .ocr-path-result.is-success { color: #23834b; }
+.wechat-ocr-path .ocr-path-result.is-error, .wechat-ocr-path .ocr-path-result.is-error p { color: #b4483c; }
+.ocr-path-result { font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+:root[data-theme="dark"] .wechat-ocr-path .ocr-path-result.is-success { color: #79d49b; }
+:root[data-theme="dark"] .wechat-ocr-path .ocr-path-result.is-error, :root[data-theme="dark"] .wechat-ocr-path .ocr-path-result.is-error p { color: #f2a79c; }
+.wechat-ocr-path-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; }
+.wechat-ocr-path-controls .secondary { min-height: 42px; height: 42px; }
+.wechat-ocr-path-field { position: relative; min-width: 0; }
+.wechat-ocr-path-field input { padding-right: 46px; }
+.wechat-ocr-browse { position: absolute; top: 50%; right: 1px; transform: translateY(-50%); display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 9px; color: var(--muted); background: transparent; }
+.wechat-ocr-browse svg { display: block; width: 20px; height: 20px; fill: currentColor; }
+.wechat-ocr-browse:hover:not(:disabled) { color: var(--theme-primary-strong); background: var(--theme-primary-soft); }
+.wechat-ocr-browse:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.wechat-ocr-browse:disabled { cursor: default; opacity: .5; }
+@media (max-width: 600px) {
+  .wechat-ocr-path-controls { grid-template-columns: minmax(0, 1fr); }
+  .wechat-ocr-path-controls > .secondary:last-child { grid-column: 1 / -1; justify-self: end; }
+}
+.ocr-settings-help { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.ocr-settings details summary { width: fit-content; cursor: pointer; }
+.ocr-settings details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+.ocr-settings-help p { max-width: 680px; }
+.ocr-install-progress { display: grid; gap: 6px; padding: 6px 0; color: var(--muted); font-size: 12px; }
+.ocr-install-progress progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.ocr-settings-warning { color: var(--muted); }
+.ocr-settings-error { margin: 8px 0; padding: 10px 12px; border-radius: 8px; color: #b4483c; background: #fcf1ef; overflow-wrap: anywhere; font-size: 12px; }
+.ocr-settings-error > p { margin: 0 0 4px; }
+:root[data-theme="dark"] .ocr-status-badge:not(.is-ready) { background: var(--dark-field); }
+:root[data-theme="dark"] .ocr-settings-error { color: #f2a79c; background: #3b292b; }
+:root[data-theme="dark"] .wechat-ocr-path input { color: var(--ink); background: var(--dark-field); border-color: #465568; }
+:root[data-theme="dark"] .wechat-ocr-path input:focus { background: #263340; border-color: var(--theme-primary-border); }

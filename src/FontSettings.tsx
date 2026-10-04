@@ -74,7 +74,7 @@ export function FontSettings({ sourceFont, translationFont, setSourceFont, setTr
         <header className="model-dialog-header"><div className="model-dialog-heading"><h2>{picker === "source" ? "原文字体" : "译文字体"}</h2></div>
           <button ref={closeButton} type="button" className="model-dialog-close" aria-label="返回字体设置" onClick={() => setPicker(null)}><Icon name="close" /></button>
         </header>
-        <div className="font-picker-search"><input type="search" aria-label="搜索字体" placeholder="搜索字体名称…" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+        <div className="font-picker-search"><input autoComplete="off" type="search" aria-label="搜索字体" placeholder="搜索字体名称…" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
         <div className="model-dialog-list font-picker-list" role="list" aria-label="可用字体">
           {[{ id: null, name: "默认字体" }, ...systemFonts].filter((font) => !font.id || font.name.toLowerCase().includes(search.trim().toLowerCase())).map((font) => <div role="listitem" key={font.id ?? "default"}>
             <button type="button" className={`font-picker-option${selected === font.id ? " is-selected" : ""}`} aria-label={`使用${font.name}`} aria-pressed={selected === font.id} onClick={() => choose(font.id)}>

@@ -25,6 +25,7 @@ export function MainWindow() {
   const [quickTranslateProviderId, setQuickTranslateProviderId] = useState<ProviderId>(DEFAULT_PROVIDER_ID);
   const [quickTranslateModelName, setQuickTranslateModelName] = useState(SETTINGS_PROVIDERS[0].model);
   const [loading, setLoading] = useState(false);
+  const [screenshotPhase, setScreenshotPhase] = useState("idle");
   const [switchingResultKeys, setSwitchingResultKeys] = useState<string[]>([]);
   const directionChangeRequests = useRef(new Map<string, { revision: number }>());
   const [refreshingResultKeys, setRefreshingResultKeys] = useState<string[]>([]);
@@ -174,6 +175,10 @@ export function MainWindow() {
       activationGraceUntilRef.current = Date.now() + 400;
       applyTranslationSnapshot(event.payload);
     });
+    const screenshotListener = listen<string>("screenshot-status", (event) => setScreenshotPhase(event.payload));
+    const screenshotErrorListener = listen<TranslationError>("screenshot-error", ({ payload }) => {
+      if (payload.requestId >= latestRequestId.current) setNotice(payload.message);
+    });
     const resultListener = listen<Translation>("translation-result", (event) => {
       activationGraceUntilRef.current = Date.now() + 400;
       applyTranslationSnapshot(event.payload);
@@ -214,6 +219,8 @@ export function MainWindow() {
       providerLoadVersion.current += 1;
       finishWindowDrag();
       void startedListener.then((remove) => remove());
+      void screenshotListener.then((remove) => remove());
+      void screenshotErrorListener.then((remove) => remove());
       void resultListener.then((remove) => remove());
       void errorListener.then((remove) => remove());
       void windowListener.then((remove) => remove());
@@ -368,6 +375,11 @@ export function MainWindow() {
         <span className="app-name">AI Translate</span>
       </div>
       <div className="titlebar-actions">
+        <button className="titlebar-icon-button" type="button" disabled={screenshotPhase !== "idle"}
+          aria-label="截图翻译" title="截图翻译（拖动框选，Esc 取消）"
+          onClick={() => void nativeInvoke<void>("screenshot_translate").catch((error) => setNotice(String(error)))}>
+          <svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M8 8h8v8H8z" /></svg>
+        </button>
         <button className={`titlebar-quick-action${showQuickTranslate ? " is-active" : ""}`} type="button" onClick={toggleQuickTranslate} aria-label={showQuickTranslate ? "返回悬浮翻译" : "快速翻译"} title={showQuickTranslate ? "返回悬浮翻译" : "快速翻译"}>
           {showQuickTranslate ? <ReturnToFloatIcon /> : <QuickTranslateIcon />}
         </button>
@@ -385,13 +397,14 @@ export function MainWindow() {
         </button>
       </div>
     </header>
+    {screenshotPhase === "recognizing" && <div className="notice" role="status">正在本地识别截图文字…</div>}
 
     <section className={`content${showQuickTranslate ? " quick-content" : ""}`}>
       {showQuickTranslate ? <div className="quick-translate-page">
         {!hasApiKey && <ProviderSetupNotice onOpenError={setNotice} />}
         <div className="quick-model-picker"><ModelPicker value={modelChoiceKey(quickTranslateProviderId, quickTranslateModelName)} choices={quickTranslateChoices} onChange={(choice) => { setQuickTranslateProviderId(choice.providerId); setQuickTranslateModelName(choice.model); }} ariaLabel="选择翻译模型" disabled={!quickTranslateChoices.length} /></div>
         <div className="input-card">
-          <textarea ref={inputRef} id="translation-input" aria-label="输入文本" className={`${text.trim() && !containsCjk(text) ? "is-english" : "is-chinese"}${/[A-Za-z]/.test(text) ? " is-mixed-language" : ""}`} value={text} onChange={(event) => setText(event.target.value)} placeholder="输入要翻译的内容…" />
+          <textarea autoComplete="off" ref={inputRef} id="translation-input" aria-label="输入文本" className={`${text.trim() && !containsCjk(text) ? "is-english" : "is-chinese"}${/[A-Za-z]/.test(text) ? " is-mixed-language" : ""}`} value={text} onChange={(event) => setText(event.target.value)} placeholder="输入要翻译的内容…" />
         </div>
         <div className="quick-translate-action"><span className="character-count">{text.length} 字符</span><button className="primary" disabled={loading || !text.trim()} onClick={() => void translate()}>{loading ? "翻译中…" : "翻译"}</button></div>
       </div> : result ? <div className="translation-result">

@@ -1,4 +1,5 @@
 import { FontSettings } from "./FontSettings";
+import { OcrSettings } from "./OcrSettings";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { isCustomProvider, type SettingsProviderId, type ProviderId, type GenericProviderId } from "./providerTypes";
 import { type ThemeMode, type ProxyType, type ProxyMode, FONT_SIZE_LIMITS, isTauriDesktop, nativeInvoke, useUserPreferences } from "./useUserPreferences";
@@ -792,7 +793,7 @@ export function SettingsWindow() {
       <h1 className="sr-only">{settingsPage === "generic" ? "通用接口配置" : "厂商接口配置"}</h1>
       <div className="provider-detail-intro">
         <div><h2>{selectedSettingsProvider.vendor}</h2></div>
-        <label className="settings-switch" title={isEnabledForTranslation ? "从翻译中移除" : "加入翻译"}><input type="checkbox" checked={isEnabledForTranslation} onChange={(event) => void setSelectedProviderEnabled(event.target.checked)} aria-label="启用此翻译模型" /><span aria-hidden="true" /></label>
+        <label className="settings-switch" title={isEnabledForTranslation ? "从翻译中移除" : "加入翻译"}><input autoComplete="off" type="checkbox" checked={isEnabledForTranslation} onChange={(event) => void setSelectedProviderEnabled(event.target.checked)} aria-label="启用此翻译模型" /><span aria-hidden="true" /></label>
       </div>
       <section className="settings-form-card provider-config-card">
         <div className="settings-field-group">
@@ -800,7 +801,7 @@ export function SettingsWindow() {
           <ApiKeyInput key={selectedSettingsProvider.id} id="provider-api-key" value={selectedDraft.apiKey} onChange={(value) => updateSelectedDraft("apiKey", value)} placeholder={selectedDraft.saved ? "已保存，留空以保留当前 Key" : ""} />
           {connectionState.providerId === selectedSettingsProvider.id && connectionState.status !== "idle" && <span className={`connection-inline-result connection-field-result ${connectionState.status}`} role="status" title={connectionState.message}>{connectionState.message}</span>}
         </div>
-        <div className="settings-field-group"><label className="field-label" htmlFor="provider-base-url">API 地址</label><input id="provider-base-url" value={selectedDraft.baseUrl} onChange={(event) => updateSelectedDraft("baseUrl", event.target.value)} spellCheck={false} placeholder="填写服务地址或完整的 /chat/completions 地址" /></div>
+        <div className="settings-field-group"><label className="field-label" htmlFor="provider-base-url">API 地址</label><input autoComplete="off" id="provider-base-url" value={selectedDraft.baseUrl} onChange={(event) => updateSelectedDraft("baseUrl", event.target.value)} spellCheck={false} placeholder="填写服务地址或完整的 /chat/completions 地址" /></div>
         <div className="model-section provider-model-section">
           <div className="model-section-header">
             <div className="model-section-title"><h3>模型</h3><span>{selectedDraft.models.filter((model) => model.trim()).length}</span></div>
@@ -830,12 +831,10 @@ export function SettingsWindow() {
         <div className="preferences-section-rows">
           <div className="default-quick-model-card"><div className="default-quick-model-copy"><strong>默认快速翻译模型</strong></div><div className="default-quick-model-control">{renderQuickModelTrigger(defaultModelChoices)}</div></div>
           <div className="preference-setting-row direction-setting-row">
-            <div><strong>新任务默认方向</strong><p>智能判断中英互译，混合不明确时译为中文。每个模型可单独切换。</p></div>
-            <select aria-label="新任务默认方向" value={translationDirection} onChange={(event) => setTranslationDirection(event.target.value as "auto" | "zh" | "en")}>
-              <option value="auto">智能中英互译</option>
-              <option value="zh">始终译成中文</option>
-              <option value="en">始终译成英文</option>
-            </select>
+            <div><strong>新任务默认翻译方向</strong></div>
+            <InlineSelect ariaLabel="新任务默认翻译方向" showCheck={false} value={{ auto: "智能中英互译", zh: "始终译成中文", en: "始终译成英文" }[translationDirection]}
+              options={["智能中英互译", "始终译成中文", "始终译成英文"]}
+              onChange={(value) => setTranslationDirection(value === "始终译成中文" ? "zh" : value === "始终译成英文" ? "en" : "auto")} />
           </div>
           <div className="appearance-setting-row"><div><strong>颜色模式</strong></div><SegmentedControl ariaLabel="颜色模式" value={themeMode} options={[{ value: "light", label: "浅色", icon: "light" }, { value: "dark", label: "深色", icon: "dark" }, { value: "system", label: "跟随系统", icon: "system" }]} onChange={(value) => setThemeMode(value as ThemeMode)} /></div>
           <div className="accent-color-setting-row"><div><strong>主题色</strong></div><AccentColorPicker value={accentColor} onChange={setAccentColor} /></div>
@@ -849,9 +848,13 @@ export function SettingsWindow() {
           <div className="font-size-setting-row"><div><strong>译文字号</strong></div><FontSizeStepper ariaLabel="译文字号" value={translationFontSize} limits={FONT_SIZE_LIMITS} onChange={setTranslationFontSize} /></div>
         </div>
       </section>
+      <section className="preferences-section" aria-labelledby="preferences-screenshot-title">
+        <header className="preferences-section-heading"><h2 id="preferences-screenshot-title">截图翻译</h2></header>
+        <div className="preferences-section-rows"><OcrSettings /></div>
+      </section>
       <section className="preferences-section preferences-secondary-section" aria-labelledby="preferences-other-title">
         <header className="preferences-section-heading"><h2 id="preferences-other-title">其他</h2></header>
-        <div className="preferences-section-rows"><div className="preference-setting-row"><div><strong>启动时自动运行</strong></div><label className="settings-switch"><input aria-label="启动时自动运行" type="checkbox" checked={autostart} disabled={autostartBusy} onChange={(event) => void updateAutostart(event.target.checked)} /><span aria-hidden="true" /></label></div></div>
+        <div className="preferences-section-rows"><div className="preference-setting-row"><div><strong>启动时自动运行</strong></div><label className="settings-switch"><input autoComplete="off" aria-label="启动时自动运行" type="checkbox" checked={autostart} disabled={autostartBusy} onChange={(event) => void updateAutostart(event.target.checked)} /><span aria-hidden="true" /></label></div></div>
         {autostartError && <p className="notice" role="alert">{autostartError}</p>}
       </section>
     </div>;
@@ -892,16 +895,16 @@ export function SettingsWindow() {
         <div className="proxy-settings-rows">
           <div className="proxy-form-row"><span>连接方式</span><InlineSelect showCheck={false} ariaLabel="代理模式" value={proxyModeLabels[proxyMode]} options={Object.values(proxyModeLabels)} onChange={(label) => setProxyMode((Object.keys(proxyModeLabels) as ProxyMode[]).find((mode) => proxyModeLabels[mode] === label) ?? "disabled")} /></div>
           <div className="proxy-form-row"><span>代理类型</span><InlineSelect showCheck={false} ariaLabel="代理类型" value={proxyTypeLabels[proxyType]} options={Object.values(proxyTypeLabels)} disabled={!proxyEnabled} onChange={(label) => setProxyType((Object.keys(proxyTypeLabels) as ProxyType[]).find((type) => proxyTypeLabels[type] === label) ?? "http")} /></div>
-          <label className="proxy-form-row"><span>服务器地址</span><input aria-label="服务器地址" value={proxyHost} disabled={!proxyEnabled} onChange={(event) => setProxyHost(event.target.value)} placeholder="127.0.0.1" spellCheck={false} /></label>
-          <label className="proxy-form-row"><span>端口</span><input aria-label="端口" inputMode="numeric" value={proxyPort} disabled={!proxyEnabled} onChange={(event) => setProxyPort(event.target.value.replace(/\D/g, ""))} placeholder="7890" /></label>
-          <label className="proxy-form-row"><span>用户名</span><input aria-label="代理用户名" value={proxyUsername} disabled={!proxyEnabled} onChange={(event) => setProxyUsername(event.target.value)} placeholder="可选" autoComplete="off" /></label>
+          <label className="proxy-form-row"><span>服务器地址</span><input autoComplete="off" aria-label="服务器地址" value={proxyHost} disabled={!proxyEnabled} onChange={(event) => setProxyHost(event.target.value)} placeholder="127.0.0.1" spellCheck={false} /></label>
+          <label className="proxy-form-row"><span>端口</span><input autoComplete="off" aria-label="端口" inputMode="numeric" value={proxyPort} disabled={!proxyEnabled} onChange={(event) => setProxyPort(event.target.value.replace(/\D/g, ""))} placeholder="7890" /></label>
+          <label className="proxy-form-row"><span>用户名</span><input autoComplete="off" aria-label="代理用户名" value={proxyUsername} disabled={!proxyEnabled} onChange={(event) => setProxyUsername(event.target.value)} placeholder="可选" /></label>
           <label className="proxy-form-row"><span>密码</span><input aria-label="代理密码" type="password" value={proxyPassword} disabled={!proxyEnabled} onChange={(event) => setProxyPassword(event.target.value)} placeholder="可选" autoComplete="new-password" /></label>
-          <label className="proxy-form-row proxy-bypass-row"><span>代理绕过</span><textarea aria-label="代理绕过地址" value={proxyBypass} disabled={!proxyEnabled} onChange={(event) => setProxyBypass(event.target.value)} spellCheck={false} /></label>
+          <label className="proxy-form-row proxy-bypass-row"><span>代理绕过</span><textarea autoComplete="off" aria-label="代理绕过地址" value={proxyBypass} disabled={!proxyEnabled} onChange={(event) => setProxyBypass(event.target.value)} spellCheck={false} /></label>
           <p className="proxy-priority-note">{proxyMode === "custom" ? "适用于 Clash、Mihomo 等本地代理；常见配置为 HTTP、127.0.0.1、7890。" : proxyMode === "system" ? "使用 HTTP_PROXY、HTTPS_PROXY、ALL_PROXY 等系统环境代理设置。" : "所有模型请求直接连接，不使用 HTTP 代理。"}</p>
         </div>
       </section>
       <section className="proxy-test-panel" aria-label="代理连接测试">
-        <label className="proxy-test-url"><span>连接测试</span><input aria-label="代理测试地址" value={proxyTestUrl} disabled={!proxyActive} onChange={(event) => setProxyTestUrl(event.target.value)} spellCheck={false} /></label>
+        <label className="proxy-test-url"><span>连接测试</span><input autoComplete="off" aria-label="代理测试地址" value={proxyTestUrl} disabled={!proxyActive} onChange={(event) => setProxyTestUrl(event.target.value)} spellCheck={false} /></label>
         <button type="button" onClick={() => void testProxy()} disabled={!proxyActive || proxyTestState.status === "testing"}>{proxyTestState.status === "testing" ? "测试中…" : "测试"}</button>
         {proxyTestState.status !== "idle" && <p className={`proxy-test-result ${proxyTestState.status}`} role="status">{proxyTestState.message}</p>}
       </section>
@@ -942,9 +945,9 @@ export function SettingsWindow() {
     const title = editingModel ? "编辑模型名称" : "新增模型";
     return <>
       <button type="button" className="model-dialog-backdrop" aria-label={`关闭${title}窗口`} onClick={closeModelNameDialog} />
-      <form className="model-dialog-card edit-model-dialog-card" role="dialog" aria-modal="true" aria-labelledby="edit-model-dialog-title" onSubmit={(event) => { event.preventDefault(); saveModelName(); }}>
+      <form autoComplete="off" className="model-dialog-card edit-model-dialog-card" role="dialog" aria-modal="true" aria-labelledby="edit-model-dialog-title" onSubmit={(event) => { event.preventDefault(); saveModelName(); }}>
         <header className="model-dialog-header"><div className="model-dialog-heading"><h2 id="edit-model-dialog-title">{title}</h2></div><button type="button" className="model-dialog-close" onClick={closeModelNameDialog} aria-label={`关闭${title}窗口`} title="关闭"><Icon name="close" /></button></header>
-        <div className="edit-model-dialog-content"><label htmlFor="edit-model-name">模型名称</label><input ref={editModelInputRef} id="edit-model-name" value={dialog.value} onChange={(event) => editingModel ? setEditingModel({ ...editingModel, value: event.target.value }) : setAddingModel({ ...addingModel!, value: event.target.value })} spellCheck={false} /></div>
+        <div className="edit-model-dialog-content"><label htmlFor="edit-model-name">模型名称</label><input autoComplete="off" ref={editModelInputRef} id="edit-model-name" value={dialog.value} onChange={(event) => editingModel ? setEditingModel({ ...editingModel, value: event.target.value }) : setAddingModel({ ...addingModel!, value: event.target.value })} spellCheck={false} /></div>
         <footer className="model-dialog-footer"><button type="button" className="test-model-dialog-cancel" onClick={closeModelNameDialog}>取消</button><button type="submit" disabled={!dialog.value.trim()}>保存</button></footer>
       </form>
     </>;
@@ -966,7 +969,7 @@ export function SettingsWindow() {
         } as CSSProperties
       : undefined;
     return <aside className="settings-provider-column">
-      <div className="provider-search"><SearchIcon /><input aria-label="搜索供应商或分组" value={providerSearch} onChange={(event) => setProviderSearch(event.target.value)} placeholder="搜索供应商或分组" /></div>
+      <div className="provider-search"><SearchIcon /><input autoComplete="off" aria-label="搜索供应商或分组" value={providerSearch} onChange={(event) => setProviderSearch(event.target.value)} placeholder="搜索供应商或分组" /></div>
       <div className="provider-list-heading"><span>可用接口</span><strong>{filteredProviders.length}</strong></div>
       <nav className={`provider-list-nav${reorder.state.phase === "dragging" ? " is-pointer-dragging" : ""}`} aria-label="供应商列表">{filteredProviders.map((provider) => {
         const enabled = enabledProviderIds.includes(provider.id);

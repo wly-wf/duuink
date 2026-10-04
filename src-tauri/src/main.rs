@@ -2,6 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    if translator_lib::wechat_ocr::run_helper_if_requested() {
+        return;
+    }
     if translator_lib::windows_selection::run_capture_helper_if_requested() {
         return;
     }

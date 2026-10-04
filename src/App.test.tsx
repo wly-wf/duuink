@@ -1142,7 +1142,7 @@ describe("App", () => {
 
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(screen.queryByText(/must be/)).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("设置未保存");
+    expect(screen.getByText(/设置未保存/)).toHaveAttribute("role", "status");
     expect(sourceFontSizeStepper).toHaveAttribute("aria-valuenow", "14");
   });
 

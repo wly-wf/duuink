@@ -183,9 +183,17 @@ it("does not carry a result override into the next manual translation", async ()
 
 it("saves the new-task direction independently of the current result", async () => {
   render(<SettingsWindow />);
-  const select = await screen.findByRole("combobox", { name: "新任务默认方向" });
-  expect(select).toHaveValue("auto");
-  fireEvent.change(select, { target: { value: "en" } });
+  const select = await screen.findByRole("combobox", { name: "新任务默认翻译方向" });
+  expect(select).toHaveTextContent("智能中英互译");
+  fireEvent.click(select);
+  expect(screen.getByRole("option", { name: "智能中英互译" })).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(screen.getByRole("option", { name: "始终译成英文" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("set_user_preference", { preference: "translationDirection", value: "en" }));
   expect(mocks.invoke.mock.calls.some(([command]) => command === "change_translation_target")).toBe(false);
+  expect(select).toHaveFocus();
+  fireEvent.keyDown(select, { key: "ArrowDown" });
+  fireEvent.keyDown(select, { key: "Home" });
+  fireEvent.keyDown(select, { key: "Enter" });
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("set_user_preference", { preference: "translationDirection", value: "auto" }));
+  expect(screen.queryByRole("listbox", { name: "新任务默认翻译方向" })).not.toBeInTheDocument();
 });

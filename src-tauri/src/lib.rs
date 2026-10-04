@@ -1,5 +1,8 @@
 mod system_fonts;
 mod shortcuts;
+mod screenshot;
+mod enhanced_ocr;
+pub mod wechat_ocr;
 mod selection_state;
 mod autostart;
 mod translation_quality;
@@ -2251,7 +2254,74 @@ async fn translate_selection_float(app: AppHandle) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+async fn screenshot_translate(app: AppHandle) -> Result<(), String> {
+    let capture_guard = screenshot::CaptureGuard::acquire()?;
+    struct RestoreWindows(Vec<WebviewWindow>);
+    impl Drop for RestoreWindows {
+        fn drop(&mut self) { for window in &self.0 { let _ = window.show(); } }
+    }
+    struct CaptureStatus(AppHandle);
+    impl Drop for CaptureStatus {
+        fn drop(&mut self) { let _ = self.0.emit("screenshot-status", "idle"); }
+    }
+    let status = CaptureStatus(app.clone());
+    let request_id = next_translation_request_id();
+    app.state::<Mutex<SelectionController>>().lock().unwrap_or_else(|e| e.into_inner()).begin_selection_capture();
+    let _ = hide_float(&app);
+    let mut hidden = RestoreWindows(Vec::new());
+    for label in ["main", "settings", "add-provider"] {
+        if let Some(window) = app.get_webview_window(label) {
+            if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
+                window.hide().map_err(|e| e.to_string())?;
+                hidden.0.push(window);
+            }
+        }
+    }
+    let _ = app.emit("screenshot-status", "selecting");
+    // Let the compositor finish removing our own windows before freezing the desktop.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let captured = tauri::async_runtime::spawn_blocking(screenshot::capture).await.map_err(|e| e.to_string())?;
+    let image = match captured {
+        Ok(Some(image)) => image,
+        Ok(None) => return Ok(()),
+        Err(error) => { drop(hidden); report_screenshot_error(&app, request_id, &error); return Err(error); }
+    };
+    drop(hidden);
+    if NEXT_TRANSLATION_REQUEST_ID.load(Ordering::Relaxed) != request_id { return Ok(()); }
+    show_translation_window(&app, false);
+    let _ = app.emit("screenshot-status", "recognizing");
+    let ocr_app = app.clone();
+    let recognized = tauri::async_runtime::spawn_blocking(move || enhanced_ocr::recognize(&ocr_app, image)).await
+        .map_err(|error| format!("截图识别任务失败：{error}")).and_then(|result| result);
+    drop(status);
+    drop(capture_guard);
+    if NEXT_TRANSLATION_REQUEST_ID.load(Ordering::Relaxed) != request_id { return Ok(()); }
+    let result = match recognized {
+        Ok(text) => translate_and_display(app.clone(), text, None, None, None, request_id).await.map(|_| ()),
+        Err(error) => Err(error),
+    };
+    if NEXT_TRANSLATION_REQUEST_ID.load(Ordering::Relaxed) != request_id { return Ok(()); }
+    if let Err(error) = &result {
+        report_screenshot_error(&app, request_id, error);
+    }
+    result
+}
+
+fn trigger_screenshot(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = screenshot_translate(app).await { eprintln!("Screenshot translation failed: {error}"); }
+    });
+}
+
+fn report_screenshot_error(app: &AppHandle, request_id: u64, message: &str) {
+    show_translation_window(app, false);
+    // OCR failures do not replace the displayed translation or invalidate its model controls.
+    let _ = app.emit("screenshot-error", TranslationError { request_id, message: message.into() });
+}
+
 fn trigger_selection_shortcut(app: AppHandle, shortcut: String) {
+    if screenshot::is_active() { return; }
     use std::sync::atomic::AtomicBool;
     use windows::Win32::{Foundation::POINT, System::Threading::GetCurrentProcessId,
         UI::{Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU, VK_CONTROL, VK_SHIFT},
@@ -2308,6 +2378,8 @@ fn trigger_selection_shortcut(app: AppHandle, shortcut: String) {
 }
 
 fn build_tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
+    let screenshot_item = MenuItemBuilder::with_id("screenshot-translate", "截图翻译")
+        .build(app).map_err(|error| error.to_string())?;
     let auto_selection_item = CheckMenuItemBuilder::with_id("toggle-auto-selection", "划词翻译")
         .checked(is_auto_selection_enabled(app))
         .build(app)
@@ -2318,7 +2390,7 @@ fn build_tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
     let quit_item = MenuItemBuilder::with_id("quit", "退出")
         .build(app)
         .map_err(|error| error.to_string())?;
-    Menu::with_items(app, &[&auto_selection_item, &settings_item, &quit_item])
+    Menu::with_items(app, &[&screenshot_item, &auto_selection_item, &settings_item, &quit_item])
         .map_err(|error| error.to_string())
 }
 
@@ -2355,6 +2427,7 @@ fn initialize_tray_icon(app: &tauri::App) -> Result<(), String> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
             match event.id().as_ref() {
+                "screenshot-translate" => trigger_screenshot(app.clone()),
                 "toggle-auto-selection" => toggle_auto_selection(app),
                 "settings" => spawn_settings_window(app),
                 "quit" => app.exit(0),
@@ -2407,6 +2480,7 @@ fn initialize_selection_float(app: &AppHandle) -> Result<(), String> {
         let mouse_app = app.clone();
         let scheduler = CaptureScheduler::start(mouse_app.clone())?;
         mouse_hook::start_mouse_hook(float_window, move |event| {
+            if screenshot::is_active() { return; }
             let generation = {
                 let controller = mouse_app.state::<Mutex<SelectionController>>();
                 let mut controller = controller
@@ -2473,6 +2547,20 @@ pub fn run() {
         }
     };
     tauri::Builder::default()
+        .plugin(tauri::plugin::Builder::<_, ()>::new("native-input-preferences")
+            .on_webview_ready(|webview| {
+                if let Err(error) = webview.with_webview(|platform| {
+                    use windows::core::Interface;
+                    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings4;
+                    let result = unsafe { (|| -> windows::core::Result<()> {
+                        let settings: ICoreWebView2Settings4 = platform.controller().CoreWebView2()?.Settings()?.cast()?;
+                        settings.SetIsGeneralAutofillEnabled(false)?;
+                        settings.SetIsPasswordAutosaveEnabled(false)?;
+                        Ok(())
+                    })() };
+                    if let Err(error) = result { eprintln!("Disable WebView autofill failed: {error}"); }
+                }) { eprintln!("Configure WebView input preferences failed: {error}"); }
+            }).build())
         .manage(Mutex::<SelectionController>::default())
         .manage(Mutex::new(preferences))
         .manage(Mutex::new(None::<TranslationBatch>))
@@ -2515,6 +2603,12 @@ pub fn run() {
             retranslate_model,
             get_latest_translation,
             translate_selection_float,
+            screenshot_translate,
+            enhanced_ocr::get_ocr_status,
+            wechat_ocr::set_wechat_ocr_path,
+            wechat_ocr::choose_wechat_ocr_path,
+            enhanced_ocr::install_enhanced_ocr,
+            enhanced_ocr::import_enhanced_ocr,
             save_provider_config,
             create_custom_provider,
             get_custom_providers,
