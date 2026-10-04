@@ -10,10 +10,12 @@ export type AccentColor = "blue" | "purple" | "green" | "orange" | "rose";
 export type ProxyMode = "system" | "disabled" | "custom";
 export type ProxyType = "http" | "https" | "socks4" | "socks5";
 export type TranslationDirection = "auto" | "zh" | "en";
+export type OcrEngine = "wechat" | "rapidocr";
 type UserPreferences = {
   autoSelection: boolean;
   keepOnTop: boolean;
   translationDirection: TranslationDirection;
+  defaultOcrEngine: OcrEngine;
   quickTranslateProvider: ProviderId | null;
   quickTranslateModel: string | null;
   themeMode: ThemeMode;
@@ -38,6 +40,7 @@ const DEFAULT_USER_PREFERENCES: UserPreferences = {
   autoSelection: true,
   keepOnTop: false,
   translationDirection: "auto",
+  defaultOcrEngine: "wechat",
   quickTranslateProvider: null,
   quickTranslateModel: null,
   themeMode: "system",
@@ -97,6 +100,7 @@ function normalizePreferences(stored: unknown, base: UserPreferences): UserPrefe
   if (!stored || typeof stored !== "object" || Array.isArray(stored)) return next;
   const enums: Partial<Record<keyof UserPreferences, readonly string[]>> = {
     translationDirection: ["auto", "zh", "en"],
+    defaultOcrEngine: ["wechat", "rapidocr"],
     themeMode: ["light", "dark", "system"], accentColor: ["blue", "purple", "green", "orange", "rose"],
     proxyMode: ["system", "disabled", "custom"], proxyType: ["http", "https", "socks4", "socks5"],
   };
@@ -311,6 +315,7 @@ export function useUserPreferences() {
     autoSelection: preferences.autoSelection,
     keepOnTop: preferences.keepOnTop,
     translationDirection: preferences.translationDirection,
+    defaultOcrEngine: preferences.defaultOcrEngine,
     quickTranslateProvider: preferences.quickTranslateProvider,
     quickTranslateModel: preferences.quickTranslateModel,
     themeMode: preferences.themeMode,
@@ -334,6 +339,7 @@ export function useUserPreferences() {
     setAutoSelection: (value: boolean) => updatePreference("autoSelection", value),
     setKeepOnTop: (value: boolean) => updatePreference("keepOnTop", value),
     setTranslationDirection: (value: TranslationDirection) => updatePreference("translationDirection", value),
+    setDefaultOcrEngine: (value: OcrEngine) => updatePreference("defaultOcrEngine", value),
     setQuickTranslateProvider: (value: ProviderId | null) => updatePreference("quickTranslateProvider", value),
     setQuickTranslateModel: (value: string | null) => updatePreference("quickTranslateModel", value),
     setThemeMode: (value: ThemeMode) => updatePreference("themeMode", value),

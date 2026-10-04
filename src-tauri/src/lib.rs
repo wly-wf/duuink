@@ -269,6 +269,8 @@ struct UserPreferences {
     #[serde(default)]
     translation_direction: TranslationDirection,
     #[serde(default)]
+    default_ocr_engine: enhanced_ocr::OcrEngine,
+    #[serde(default)]
     quick_translate_provider: Option<String>,
     #[serde(default)]
     quick_translate_model: Option<String>,
@@ -316,6 +318,7 @@ impl Default for UserPreferences {
             auto_selection: true,
             keep_on_top: false,
             translation_direction: TranslationDirection::Auto,
+            default_ocr_engine: enhanced_ocr::OcrEngine::Wechat,
             quick_translate_provider: None,
             quick_translate_model: None,
             theme_mode: ThemeMode::System,
@@ -1737,6 +1740,10 @@ async fn set_user_preference(
         let mut updated = current_preferences(&update_app);
         let old_shortcut = updated.selection_shortcut.clone();
         match preference.as_str() {
+            "defaultOcrEngine" => {
+                updated.default_ocr_engine = serde_json::from_value(value)
+                    .map_err(|_| "默认 OCR 必须是微信 OCR 或 RapidOCR。")?;
+            }
             "translationDirection" => {
                 updated.translation_direction = serde_json::from_value(value)
                     .map_err(|_| "翻译方向必须是智能中英互译、中文或英文。")?;
@@ -2607,7 +2614,7 @@ pub fn run() {
             enhanced_ocr::get_ocr_status,
             wechat_ocr::set_wechat_ocr_path,
             wechat_ocr::choose_wechat_ocr_path,
-            enhanced_ocr::install_enhanced_ocr,
+            enhanced_ocr::open_rapidocr_download,
             enhanced_ocr::import_enhanced_ocr,
             save_provider_config,
             create_custom_provider,

@@ -67,34 +67,37 @@ it("keeps earlier model controls usable after an OCR error", async () => {
   expect(screen.getByRole("button", { name: /当前译为英文/ })).toBeEnabled();
 });
 
-it("installs optional OCR only after a click and shows progress and success", async () => {
+it("imports optional OCR only after a click and shows success", async () => {
   let complete!: (value: { installed: boolean; installing: boolean }) => void;
-  mocks.invoke.mockImplementation((command) => command === "install_enhanced_ocr"
+  mocks.invoke.mockImplementation((command) => command === "import_enhanced_ocr"
     ? new Promise((resolve) => { complete = resolve; }) : Promise.resolve({ installed: false, installing: false }));
   render(<OcrSettings />);
-  const download = await screen.findByRole("button", { name: "下载" });
-  await waitFor(() => expect(download).toBeEnabled());
-  expect(mocks.invoke).not.toHaveBeenCalledWith("install_enhanced_ocr", undefined);
+  fireEvent.click(screen.getByRole("button", { name: "配置 RapidOCR" }));
+  const download = await screen.findByRole("button", { name: "导入" });
+  await waitFor(() => expect(download).not.toHaveAttribute("aria-disabled", "true"));
+  expect(mocks.invoke).not.toHaveBeenCalledWith("import_enhanced_ocr", undefined);
   fireEvent.click(download);
   expect(download).toBeDisabled();
-  emit("ocr-install-progress", 50);
-  expect(screen.getByText(/50%/)).toBeInTheDocument();
+
+
   await act(async () => complete({ installed: true, installing: false }));
-  expect(screen.getByText("已启用")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "导入" })).not.toBeInTheDocument();
+  expect(screen.getAllByText("已配置").length).toBeGreaterThan(0);
+  expect(screen.getByRole("button", { name: "导入" })).toBeInTheDocument();
+  expect(screen.getByRole("link")).toBeInTheDocument();
 });
 
-it("keeps offline import available after a failed download", async () => {
-  mocks.invoke.mockImplementation((command) => command === "install_enhanced_ocr"
-    ? Promise.reject("下载失败，请检查代理") : Promise.resolve({ installed: false, installing: false }));
+it("keeps import available when opening the official download page fails", async () => {
+  mocks.invoke.mockImplementation((command) => command === "open_rapidocr_download"
+    ? Promise.reject("无法打开浏览器") : Promise.resolve({ installed: false, installing: false }));
   render(<OcrSettings />);
-  const download = await screen.findByRole("button", { name: "下载" });
-  await waitFor(() => expect(download).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "配置 RapidOCR" }));
+  const download = await screen.findByRole("link");
+  await waitFor(() => expect(download).not.toHaveAttribute("aria-disabled", "true"));
   fireEvent.click(download);
-  expect(await screen.findByRole("alert")).toHaveTextContent("下载失败，请检查代理");
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法打开浏览器");
   fireEvent.click(screen.getByRole("button", { name: "导入" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("import_enhanced_ocr", undefined));
-  await waitFor(() => expect(screen.getByRole("button", { name: "下载" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("link")).toHaveAttribute("aria-disabled", "false"));
 });
 
 it("shows detected WeChat priority, reports fallback, and saves a custom installation path", async () => {
@@ -102,9 +105,9 @@ it("shows detected WeChat priority, reports fallback, and saves a custom install
     ? { installed: true, installing: false, wechatAvailable: true, wechatPath: "D:\\WeChat\\Weixin\\Weixin.exe" }
     : { installed: true, installing: false, wechatAvailable: true, wechatPath: "C:\\Weixin\\Weixin.exe" }));
   render(<OcrSettings />);
-  expect(await screen.findByText("优先使用")).toBeInTheDocument();
-  expect(screen.getByText("备用已就绪")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "配置路径" }));
+  expect((await screen.findAllByText("已配置")).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("已配置")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "配置微信 OCR" }));
   fireEvent.change(screen.getByLabelText("微信 4.x 程序或安装目录"), { target: { value: "D:\\WeChat\\Weixin\\Weixin.exe" } });
   fireEvent.click(screen.getByRole("button", { name: "保存并检测" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("set_wechat_ocr_path", { path: "D:\\WeChat\\Weixin\\Weixin.exe" }));
@@ -116,7 +119,7 @@ it("retains an invalid path for correction and allows restoring automatic detect
   mocks.invoke.mockImplementation((command) => command === "set_wechat_ocr_path"
     ? Promise.reject("微信路径无效") : Promise.resolve({ installed: false, installing: false }));
   render(<OcrSettings />);
-  fireEvent.click(screen.getByRole("button", { name: "配置路径" }));
+  fireEvent.click(screen.getByRole("button", { name: "配置微信 OCR" }));
   fireEvent.change(screen.getByLabelText("微信 4.x 程序或安装目录"), { target: { value: "missing" } });
   fireEvent.click(screen.getByRole("button", { name: "保存并检测" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("微信路径无效");
@@ -131,22 +134,23 @@ it("explains setup when neither engine is available and keeps both RapidOCR inst
   mocks.invoke.mockResolvedValue({ installed: false, installing: false, wechatAvailable: false });
   render(<OcrSettings />);
   expect(await screen.findByText(/请配置微信路径或安装 RapidOCR/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "下载" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "配置 RapidOCR" }));
+  expect(screen.getByRole("link")).toHaveAttribute("aria-disabled", "false");
   expect(screen.getByRole("button", { name: "导入" })).toBeEnabled();
 });
 
 it("reports WeChat-only failure without implying that a fallback engine ran", async () => {
   mocks.invoke.mockResolvedValue({ installed: false, installing: false, wechatAvailable: true, wechatError: "初始化超时" });
   render(<OcrSettings />);
-  expect(await screen.findByText("未安装")).toBeInTheDocument();
+  expect((await screen.findAllByText("未配置")).length).toBeGreaterThan(0);
   expect(screen.getByRole("alert")).toHaveTextContent("请检查路径或安装 RapidOCR");
 });
 
 it("uses RapidOCR status when WeChat is absent", async () => {
   mocks.invoke.mockResolvedValue({ installed: true, installing: false, wechatAvailable: false });
   render(<OcrSettings />);
-  expect(await screen.findByText("已启用")).toBeInTheDocument();
-  expect(screen.getByText("已启用")).toBeInTheDocument();
+  expect((await screen.findAllByText("已配置")).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("已配置").length).toBeGreaterThan(0);
 });
 
 it("shows missing-engine screenshot errors without sending text to translation providers", async () => {

@@ -58,6 +58,31 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it("defaults OCR to WeChat and saves a switch to RapidOCR", async () => {
+  render(<SettingsWindow />);
+  const select = await screen.findByRole("combobox", { name: "默认 OCR" });
+  expect(select).toHaveTextContent("微信 OCR");
+  fireEvent.click(select);
+  fireEvent.click(screen.getByRole("option", { name: "RapidOCR" }));
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("set_user_preference", { preference: "defaultOcrEngine", value: "rapidocr" }));
+  expect(select).toHaveTextContent("RapidOCR");
+});
+
+it("restores the saved OCR choice and rolls it back if saving fails", async () => {
+  mocks.invoke.mockImplementation((command, args) => {
+    if (command === "get_preferences") return Promise.resolve({ defaultOcrEngine: "rapidocr" });
+    if (command === "set_user_preference") return Promise.reject("无法保存");
+    return baseInvoke(command, args);
+  });
+  render(<SettingsWindow />);
+  const select = await screen.findByRole("combobox", { name: "默认 OCR" });
+  await waitFor(() => expect(select).toHaveTextContent("RapidOCR"));
+  fireEvent.click(select);
+  fireEvent.click(screen.getByRole("option", { name: "微信 OCR" }));
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("set_user_preference", { preference: "defaultOcrEngine", value: "wechat" }));
+  await waitFor(() => expect(select).toHaveTextContent("RapidOCR"));
+});
+
 function emit(name: string, payload: unknown) {
   act(() => mocks.listeners.get(name)!({ payload }));
 }

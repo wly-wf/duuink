@@ -522,6 +522,7 @@ textarea:focus, input:focus { outline: 2px solid var(--theme-primary-focus); out
 .direction-setting-row > div:first-child { flex: 1 1 220px; }
 .direction-setting-row strong { white-space: nowrap; }
 .direction-setting-row > .inline-select { flex: 0 0 124px; width: 124px; max-width: 100%; margin-left: auto; }
+.ocr-default-setting-row > .inline-select { flex-basis: 104px; width: 104px; }
 .direction-setting-row .inline-select-trigger { min-height: 38px; padding: 0 9px; gap: 6px; background: #eef2f5; border-color: #e1e7ec; border-radius: 10px; font-size: 13px; }
 .direction-setting-row .inline-select-trigger:hover, .direction-setting-row .inline-select.is-open .inline-select-trigger { background: #e7edf2; border-color: #d4dde5; }
 .direction-setting-row .inline-select-menu { padding: 6px; box-shadow: 0 8px 24px rgba(39, 54, 70, .12); }
@@ -727,12 +728,19 @@ textarea:focus, input:focus { outline: 2px solid var(--theme-primary-focus); out
 .ocr-engine-row { flex-wrap: wrap; gap: 12px; }
 .preference-setting-row > .ocr-engine-label { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .ocr-status-badge { padding: 3px 9px; border-radius: 6px; color: var(--muted); background: var(--theme-neutral-soft, #f1f3f5); font-size: 11px; font-weight: 500; line-height: 1.6; white-space: nowrap; }
-.ocr-status-badge.is-ready { color: var(--theme-primary-strong); background: var(--theme-primary-soft); }
+.ocr-status-badge.is-ready { color: #23834b; background: #e6f3eb; }
+:root[data-theme="dark"] .ocr-status-badge.is-ready { color: #79d49b; background: #243c30; }
 .preference-setting-row > .ocr-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ocr-settings .secondary { margin: 0; flex-shrink: 0; white-space: nowrap; }
 .ocr-settings .secondary:disabled { cursor: default; opacity: .5; }
 .ocr-settings p { margin: 6px 0; font-size: 12px; line-height: 1.7; }
 .wechat-ocr-path { display: grid; gap: 8px; margin: 4px 0 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); }
+.rapid-ocr-config-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); font-size: 12px; }
+.rapid-ocr-config-row .ocr-settings-actions { display: flex; gap: 8px; }
+.rapid-ocr-download-link { min-width: 0; color: var(--ink); font-size: 13px; text-decoration: none; overflow-wrap: anywhere; transition: color .15s ease; }
+.rapid-ocr-download-link:hover:not([aria-disabled="true"]) { color: var(--theme-primary-strong); text-decoration: none; }
+.rapid-ocr-download-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+.rapid-ocr-download-link[aria-disabled="true"] { color: var(--muted); cursor: default; }
 .wechat-ocr-path label { color: var(--ink); font-size: 12px; }
 .wechat-ocr-path input { width: 100%; min-width: 0; min-height: 42px; height: 42px; margin: 0; padding: 0 13px; box-sizing: border-box; color: #33414e; background: #f2f4f6; border: 1px solid transparent; border-radius: 10px; font-size: 13px; font-weight: 400; line-height: normal; }
 .wechat-ocr-path input:focus { outline: 0; background: #fff; border-color: var(--theme-primary-border); box-shadow: none; }
@@ -756,12 +764,8 @@ textarea:focus, input:focus { outline: 2px solid var(--theme-primary-focus); out
   .wechat-ocr-path-controls { grid-template-columns: minmax(0, 1fr); }
   .wechat-ocr-path-controls > .secondary:last-child { grid-column: 1 / -1; justify-self: end; }
 }
-.ocr-settings-help { margin-top: 6px; color: var(--muted); font-size: 12px; }
 .ocr-settings details summary { width: fit-content; cursor: pointer; }
 .ocr-settings details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
-.ocr-settings-help p { max-width: 680px; }
-.ocr-install-progress { display: grid; gap: 6px; padding: 6px 0; color: var(--muted); font-size: 12px; }
-.ocr-install-progress progress { width: 100%; height: 6px; accent-color: var(--accent); }
 .ocr-settings-warning { color: var(--muted); }
 .ocr-settings-error { margin: 8px 0; padding: 10px 12px; border-radius: 8px; color: #b4483c; background: #fcf1ef; overflow-wrap: anywhere; font-size: 12px; }
 .ocr-settings-error > p { margin: 0 0 4px; }

@@ -56,6 +56,7 @@ export function SettingsWindow() {
   const {
     quickTranslateProvider, quickTranslateModel,
     translationDirection, setTranslationDirection,
+    defaultOcrEngine, setDefaultOcrEngine,
     selectionShortcut,
     sourceFont, translationFont, setSourceFont, setTranslationFont, fontError,
     themeMode, accentColor, sourceFontSize, translationFontSize, proxyMode, proxyType, proxyHost, proxyPort,
@@ -850,7 +851,10 @@ export function SettingsWindow() {
       </section>
       <section className="preferences-section" aria-labelledby="preferences-screenshot-title">
         <header className="preferences-section-heading"><h2 id="preferences-screenshot-title">截图翻译</h2></header>
-        <div className="preferences-section-rows"><OcrSettings /></div>
+        <div className="preferences-section-rows">
+          <div className="preference-setting-row direction-setting-row ocr-default-setting-row"><div><strong>默认 OCR</strong></div><InlineSelect ariaLabel="默认 OCR" showCheck={false} value={defaultOcrEngine === "rapidocr" ? "RapidOCR" : "微信 OCR"} options={["微信 OCR", "RapidOCR"]} onChange={(value) => setDefaultOcrEngine(value === "RapidOCR" ? "rapidocr" : "wechat")} /></div>
+          <OcrSettings />
+        </div>
       </section>
       <section className="preferences-section preferences-secondary-section" aria-labelledby="preferences-other-title">
         <header className="preferences-section-heading"><h2 id="preferences-other-title">其他</h2></header>

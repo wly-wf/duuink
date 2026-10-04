@@ -6,12 +6,15 @@ use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 use crate::screenshot::Image;
 
-const URL: &str = "https://github.com/hiroi-sora/RapidOCR-json/releases/download/v0.2.0/RapidOCR-json_v0.2.0.7z";
+
 const SHA256: &str = "7ad9b283d03436c6cd0296723188699299cb4e5cf9140b410c59543aa5793c40";
 const VERSION: &str = "rapidocr-0.2.0-zh-v3";
 const FILES: [&str; 5] = ["RapidOCR-json.exe", "models/ch_PP-OCRv3_det_infer.onnx",
     "models/ch_ppocr_mobile_v2.0_cls_infer.onnx", "models/ch_PP-OCRv3_rec_infer.onnx", "models/ppocr_keys_v1.txt"];
 const NO_WINDOW: u32 = 0x08000000;
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum OcrEngine { #[default] Wechat, Rapidocr }
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
 struct InstallGuard(tauri::AppHandle);
@@ -52,17 +55,12 @@ pub fn get_ocr_status(app: tauri::AppHandle) -> Result<Status, String> {
 }
 
 #[tauri::command]
-pub async fn install_enhanced_ocr(app: tauri::AppHandle) -> Result<Status, String> {
-    let reset = InstallGuard::acquire(app.clone())?;
-    let root = install_root(&app)?;
-    if find_engine(&root).is_none() {
-        let package = download(&crate::current_preferences(&app), |progress| { let _ = app.emit("ocr-install-progress", progress); }).await?;
-        tauri::async_runtime::spawn_blocking(move || unpack(&package, &root)).await.map_err(|e| e.to_string())??;
-    }
-    drop(reset);
-    get_ocr_status(app)
+pub fn open_rapidocr_download() -> Result<(), String> {
+    use windows::{core::w, Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL}};
+    let result = unsafe { ShellExecuteW(None, w!("open"), w!("https://github.com/hiroi-sora/RapidOCR-json/releases/tag/v0.2.0"), None, None, SW_SHOWNORMAL) };
+    if result.0 as isize <= 32 { return Err("无法打开浏览器，请手动访问 RapidOCR-json 官方发布页。".into()); }
+    Ok(())
 }
-
 #[tauri::command]
 pub async fn import_enhanced_ocr(app: tauri::AppHandle) -> Result<Status, String> {
     let guard = InstallGuard::acquire(app.clone())?;
@@ -107,33 +105,6 @@ pub(crate) fn pick_file(owner: isize, title: &str, filter: &str, pattern: &str) 
     }).join().map_err(|_| "文件选择窗口异常。".to_string())?
 }
 
-async fn download(preferences: &crate::UserPreferences, progress: impl Fn(u8)) -> Result<Vec<u8>, String> {
-    let client = crate::build_http_client(preferences, Duration::from_secs(180))?;
-    let mut url = URL.to_string();
-    for _ in 0..5 {
-        let mut response = client.get(&url).send().await.map_err(|_| "无法下载增强 OCR，请检查网络或在设置中配置代理后重试。")?;
-        if response.status().is_redirection() {
-            let next = response.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).ok_or("下载地址重定向无效。")?;
-            let next = reqwest::Url::parse(&url).and_then(|base| base.join(next)).map_err(|_| "下载地址无效。")?;
-            if next.scheme() != "https" || !matches!(next.host_str(), Some("github.com" | "release-assets.githubusercontent.com" | "objects.githubusercontent.com")) {
-                return Err("拒绝非官方 OCR 下载地址。".into());
-            }
-            url = next.into(); continue;
-        }
-        if !response.status().is_success() { return Err(format!("OCR 下载失败（{}），请稍后重试。", response.status())); }
-        let total = response.content_length().unwrap_or(73_500_000);
-        let mut bytes = Vec::new();
-        let mut last_progress = 0;
-        while let Some(chunk) = response.chunk().await.map_err(|_| "OCR 下载中断，请重试。")? {
-            if bytes.len() + chunk.len() > 85_000_000 { return Err("OCR 下载包大小异常。".into()); }
-            bytes.extend_from_slice(&chunk);
-            let percent = ((bytes.len() as u64 * 100 / total.max(1)).min(99)) as u8;
-            if percent > last_progress { progress(percent); last_progress = percent; }
-        }
-        verify(&bytes)?; progress(100); return Ok(bytes);
-    }
-    Err("OCR 下载重定向次数过多。".into())
-}
 fn verify(bytes: &[u8]) -> Result<(), String> {
     if format!("{:x}", Sha256::digest(bytes)) != SHA256 { return Err("OCR 组件校验失败，未安装，请重新下载。".into()); }
     Ok(())
@@ -174,19 +145,29 @@ fn unpack(bytes: &[u8], root: &Path) -> Result<(), String> {
 }
 
 pub fn recognize(app: &tauri::AppHandle, image: Image) -> Result<String, String> {
-    let wechat = crate::wechat_ocr::detect().map(|paths| {
-        let result = crate::wechat_ocr::recognize(&paths, &image);
+    let image = &image;
+    let wechat = crate::wechat_ocr::detect().map(|paths| move || {
+        let result = crate::wechat_ocr::recognize(&paths, image);
         crate::wechat_ocr::record_result(&result);
         if let Ok(status) = get_ocr_status(app.clone()) { let _ = app.emit("ocr-install-status", status); }
         result
     });
-    // A working WeChat engine requires no RapidOCR installation or data directory.
-    if matches!(&wechat, Some(Ok(_))) { return wechat.unwrap(); }
     let rapid = find_engine(&install_root(app)?);
-    recognize_with_fallback(wechat, rapid.map(|exe| move || run_engine(&exe, image)))
+    recognize_with_order(crate::current_preferences(app).default_ocr_engine, wechat, rapid.map(|exe| move || run_engine(&exe, image)))
 }
 
-const SETUP_HELP: &str = "请在设置 → 偏好设置 → 截图文字识别中配置微信 OCR，或下载 / 导入 RapidOCR 增强识别。";
+fn recognize_with_order(default: OcrEngine, wechat: Option<impl FnOnce() -> Result<String, String>>, rapid: Option<impl FnOnce() -> Result<String, String>>) -> Result<String, String> {
+    match default {
+        OcrEngine::Wechat => recognize_with_fallback(wechat.map(|run| run()), rapid),
+        OcrEngine::Rapidocr => {
+            let rapid_result = rapid.map(|run| run());
+            if let Some(Ok(text)) = &rapid_result { return Ok(text.clone()); }
+            recognize_with_fallback(wechat.map(|run| run()), rapid_result.map(|result| || result))
+        }
+    }
+}
+
+const SETUP_HELP: &str = "请在设置 → 偏好设置 → 截图翻译中配置微信 OCR，或下载后导入 RapidOCR。";
 fn recognize_with_fallback(wechat: Option<Result<String, String>>, rapid: Option<impl FnOnce() -> Result<String, String>>) -> Result<String, String> {
     let wechat_error = match wechat {
         Some(Ok(text)) => return Ok(text),
@@ -221,7 +202,7 @@ pub(crate) fn bitmap_bytes(image: &Image) -> Vec<u8> {
     bytes[28..30].copy_from_slice(&32u16.to_le_bytes());
     bytes.extend_from_slice(&image.pixels); bytes
 }
-fn run_engine(exe: &Path, image: Image) -> Result<String, String> {
+fn run_engine(exe: &Path, image: &Image) -> Result<String, String> {
     if i64::from(image.width) * i64::from(image.height) > 12_000_000 { return Err("截图过大，请缩小选区后重试。".into()); }
     let encoded = base64::engine::general_purpose::STANDARD.encode(bitmap_bytes(&image));
     let input = format!("{}\n", serde_json::json!({ "image_base64": encoded }));
@@ -266,6 +247,53 @@ fn parse_result(value: serde_json::Value) -> Result<String, String> {
 mod tests {
     use super::*;
     #[test]
+    fn honors_each_default_and_runs_fallback_only_when_needed() {
+        use std::cell::RefCell;
+        for default in [OcrEngine::Wechat, OcrEngine::Rapidocr] {
+            let names = if default == OcrEngine::Wechat { ["微信", "Rapid"] } else { ["Rapid", "微信"] };
+            for primary_missing in [false, true] {
+                for primary_fails in [false, true] {
+                    let calls = RefCell::new(Vec::new());
+                    let wechat_available = !(primary_missing && default == OcrEngine::Wechat);
+                    let rapid_available = !(primary_missing && default == OcrEngine::Rapidocr);
+                    let wechat = wechat_available.then_some(|| {
+                        calls.borrow_mut().push("微信");
+                        if primary_fails && default == OcrEngine::Wechat { Err("微信超时".into()) } else { Ok("微信结果".into()) }
+                    });
+                    let rapid = rapid_available.then_some(|| {
+                        calls.borrow_mut().push("Rapid");
+                        if primary_fails && default == OcrEngine::Rapidocr { Err("Rapid超时".into()) } else { Ok("Rapid结果".into()) }
+                    });
+                    let text = recognize_with_order(default, wechat, rapid).unwrap();
+                    if primary_missing {
+                        assert_eq!(*calls.borrow(), vec![names[1]]);
+                        assert_eq!(text, format!("{}结果", names[1]));
+                    } else if primary_fails {
+                        assert_eq!(*calls.borrow(), names.to_vec());
+                        assert_eq!(text, format!("{}结果", names[1]));
+                    } else {
+                        assert_eq!(*calls.borrow(), vec![names[0]]);
+                        assert_eq!(text, format!("{}结果", names[0]));
+                    }
+                }
+            }
+            let error = recognize_with_order(default, Some(|| Err("微信错误".into())), Some(|| Err("Rapid错误".into()))).unwrap_err();
+            assert!(error.contains("微信错误") && error.contains("Rapid错误"));
+            let absent: Option<fn() -> Result<String, String>> = None;
+            assert!(recognize_with_order(default, absent, absent).unwrap_err().contains("没有可用的 OCR 引擎"));
+        }
+    }
+    #[test]
+    fn legacy_preferences_keep_wechat_default_and_selected_engine_round_trips() {
+        let mut preferences: crate::UserPreferences = serde_json::from_value(serde_json::json!({"autoSelection": true, "keepOnTop": false})).unwrap();
+        assert_eq!(preferences.default_ocr_engine, OcrEngine::Wechat);
+        preferences.default_ocr_engine = OcrEngine::Rapidocr;
+        let value = serde_json::to_value(preferences).unwrap();
+        assert_eq!(value["defaultOcrEngine"], "rapidocr");
+        assert_eq!(serde_json::from_value::<crate::UserPreferences>(value).unwrap().default_ocr_engine, OcrEngine::Rapidocr);
+        assert!(serde_json::from_value::<OcrEngine>(serde_json::json!("unknown")).is_err());
+    }
+    #[test]
     fn routes_only_to_wechat_and_rapid_and_reports_missing_or_failed_engines() {
         assert_eq!(recognize_with_fallback(Some(Ok("微信结果".into())), Some(|| panic!("must not run RapidOCR"))).unwrap(), "微信结果");
         assert_eq!(recognize_with_fallback(None, Some(|| Ok("RapidOCR结果".into()))).unwrap(), "RapidOCR结果");
@@ -277,13 +305,6 @@ mod tests {
         assert!(failed.contains("超时") && failed.contains("尚未安装 RapidOCR"));
         let both = recognize_with_fallback(Some(Err("超时".into())), Some(|| Err("进程无法启动".into()))).unwrap_err();
         assert!(both.contains("均识别失败") && both.contains("超时") && both.contains("进程无法启动"));
-    }
-    #[test]
-    #[ignore = "Downloads the pinned official OCR component for explicit local verification"]
-    fn download_official_component_for_verification() {
-        let preferences = crate::UserPreferences { proxy_mode: crate::ProxyMode::System, ..Default::default() };
-        let bytes = tauri::async_runtime::block_on(download(&preferences, |_| {})).unwrap();
-        fs::write(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/rapidocr-v0.2.0.7z"), bytes).unwrap();
     }
     #[test]
     fn rejects_invalid_packages_and_unsafe_paths() {
@@ -301,7 +322,7 @@ mod tests {
             let bytes = fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/rapidocr-v0.2.0.7z")).unwrap();
             unpack(&bytes, &root).unwrap();
         }
-        let text = run_engine(&find_engine(&root).unwrap(), crate::screenshot::ocr_sample()).unwrap();
+        let text = run_engine(&find_engine(&root).unwrap(), &crate::screenshot::ocr_sample()).unwrap();
         assert!(text.contains("你好世界") && text.contains("Hello Windows 123"), "{text}");
     }
 }
