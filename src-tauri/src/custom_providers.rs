@@ -36,6 +36,44 @@ pub(crate) fn save_custom_provider_ids(ids: &[String]) -> Result<(), String> {
     account_entry(ACCOUNT)?.set_password(&value).map_err(|e| format!("无法保存自定义供应商列表：{e}"))
 }
 
+pub(crate) fn persist_deletion(provider: &str, providers: &[String], custom: &[String], reset_active: bool) -> Result<(), String> {
+    let mut changes = vec![
+        (account_entry(crate::ENABLED_PROVIDERS_ACCOUNT)?, Some(serde_json::to_string(providers).map_err(|e| e.to_string())?)),
+        (account_entry(ACCOUNT)?, Some(serde_json::to_string(custom).map_err(|e| e.to_string())?)),
+    ];
+    if reset_active { changes.push((account_entry(crate::ACTIVE_PROVIDER_ACCOUNT)?, Some("deepseek".into()))); }
+    // Delete the credential last, so a failed metadata write cannot discard the API key.
+    changes.push((provider_keyring_entry(provider)?, None));
+    let original = changes.iter().map(|(entry, _)| match entry.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(KeyringError::NoEntry) => Ok(None),
+        Err(error) => Err(format!("无法读取删除前的供应商配置：{error}")),
+    }).collect::<Result<Vec<_>, _>>()?;
+    let updated = changes.iter().map(|(_, value)| value.clone()).collect::<Vec<_>>();
+    commit_deletion(&original, &updated, |index, value| {
+        let entry = &changes[index].0;
+        match value {
+            Some(value) => entry.set_password(value),
+            None => match entry.delete_credential() { Err(KeyringError::NoEntry) => Ok(()), result => result },
+        }.map_err(|error| format!("无法保存供应商删除操作：{error}"))
+    })
+}
+
+fn commit_deletion(original: &[Option<String>], updated: &[Option<String>], mut write: impl FnMut(usize, Option<&str>) -> Result<(), String>) -> Result<(), String> {
+    for (index, value) in updated.iter().enumerate() {
+        if let Err(error) = write(index, value.as_deref()) {
+            // Also restore the failed write in case the store committed before returning an error.
+            let mut failures = Vec::new();
+            for rollback in (0..=index).rev() {
+                if let Err(error) = write(rollback, original[rollback].as_deref()) { failures.push(error); }
+            }
+            return if failures.is_empty() { Err(error) }
+                else { Err(format!("{error}；恢复原配置失败：{}", failures.join("；"))) };
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn new_custom_provider_id() -> Result<String, String> {
     loop {
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
@@ -52,6 +90,45 @@ pub(crate) fn new_custom_provider_id() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deletion_restores_credentials_and_lists_after_each_failed_write() {
+        for originally_absent in [false, true] {
+            let original = vec![(!originally_absent).then(|| "enabled".into()), Some("custom".into()), Some("active".into()), Some("full credential".into())];
+            let updated = vec![Some("[]".into()), Some("[]".into()), Some("deepseek".into()), None];
+            for failed_index in 0..updated.len() {
+                let mut stored = original.clone();
+                let mut failed = false;
+                let error = commit_deletion(&original, &updated, |index, value| {
+                    stored[index] = value.map(str::to_owned);
+                    if index == failed_index && !failed { failed = true; return Err("injected write failure".into()); }
+                    Ok(())
+                }).unwrap_err();
+                assert_eq!(error, "injected write failure");
+                assert_eq!(stored, original, "failed write {failed_index}");
+            }
+            let mut stored = original.clone();
+            commit_deletion(&original, &updated, |index, value| { stored[index] = value.map(str::to_owned); Ok(()) }).unwrap();
+            assert_eq!(stored, updated);
+        }
+    }
+
+    #[test]
+    fn deletion_reports_rollback_failure_and_attempts_remaining_restores() {
+        let original = vec![Some("enabled".into()), Some("custom".into()), Some("credential".into())];
+        let updated = vec![Some("[]".into()), Some("[]".into()), None];
+        let mut calls = Vec::new();
+        let error = commit_deletion(&original, &updated, |index, value| {
+            calls.push((index, value.map(str::to_owned)));
+            match (index, value) {
+                (2, None) => Err("delete failed".into()),
+                (1, Some("custom")) => Err("restore failed".into()),
+                _ => Ok(()),
+            }
+        }).unwrap_err();
+        assert!(error.contains("delete failed") && error.contains("restore failed"));
+        assert_eq!(calls.last(), Some(&(0, Some("enabled".into()))));
+    }
     #[test]
     fn accepts_legacy_and_independent_ids_only() {
         assert!(is_custom_provider("openai"));

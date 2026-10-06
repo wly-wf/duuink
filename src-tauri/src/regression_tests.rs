@@ -35,6 +35,22 @@ fn selection_shortcut_defaults_and_persists_without_changing_existing_preference
     assert_eq!(serde_json::from_value::<UserPreferences>(value).unwrap().selection_shortcut, "Alt+T");
 }
 
+#[test]
+fn screenshot_shortcut_migrates_and_persists_independently() {
+    let mut value = serde_json::json!({"autoSelection": false, "keepOnTop": true, "selectionShortcut": "Ctrl+Q"});
+    let legacy: UserPreferences = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(legacy.screenshot_shortcut, "Alt+O");
+    assert_eq!(UserPreferences::default().screenshot_shortcut, "Alt+O");
+    value["screenshotShortcut"] = serde_json::json!("Shift+Ctrl+S");
+    let preferences: UserPreferences = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(preferences.screenshot_shortcut, "Ctrl+Shift+S");
+    assert_eq!(preferences.selection_shortcut, "Ctrl+Q");
+    assert!(!preferences.auto_selection && preferences.keep_on_top);
+    assert_eq!(serde_json::to_value(preferences).unwrap()["screenshotShortcut"], "Ctrl+Shift+S");
+    value["screenshotShortcut"] = serde_json::json!("invalid");
+    assert_eq!(serde_json::from_value::<UserPreferences>(value).unwrap().screenshot_shortcut, "Alt+O");
+}
+
 fn visible_controller(text: &str) -> SelectionController {
     let mut controller = SelectionController::default();
     let generation = controller.begin_mouse_up();

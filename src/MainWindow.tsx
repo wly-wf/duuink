@@ -15,7 +15,7 @@ type ProviderSummary = { providerId: ProviderId; vendorName: string; models: str
 export function MainWindow() {
   const [result, setResult] = useState<Translation | null>(null);
   const [text, setText] = useState("");
-  const { keepOnTop, quickTranslateProvider, quickTranslateModel, providerOrder, setKeepOnTop, preferencesError } = useUserPreferences();
+  const { keepOnTop, quickTranslateProvider, quickTranslateModel, providerOrder, screenshotShortcut, setKeepOnTop, preferencesError } = useUserPreferences();
   const [hasApiKey, setHasApiKey] = useState(false);
   const [activeProviderId, setActiveProviderId] = useState<ProviderId>(DEFAULT_PROVIDER_ID);
   const [activeProviderModel, setActiveProviderModel] = useState(SETTINGS_PROVIDERS[0].model);
@@ -32,6 +32,8 @@ export function MainWindow() {
   const refreshingRequests = useRef(new Set<string>());
   const [expandedProviderIds, setExpandedProviderIds] = useState<string[]>([DEFAULT_PROVIDER_ID]);
   const [showQuickTranslate, setShowQuickTranslate] = useState(false);
+  // Prepare the result view while capture hides the window; cancellation restores the draft.
+  const quickTranslateVisible = showQuickTranslate && screenshotPhase === "idle";
   const [notice, setNotice] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const latestRequestId = useRef(0);
@@ -48,18 +50,22 @@ export function MainWindow() {
   useEffect(() => {
     if (!isTauriDesktop()) return;
     let disposed = false;
+    let focusCheckVersion = 0;
     let unlisten: (() => void) | undefined;
     const windowHandle = getCurrentWindow();
     const clearFocusLossTimer = () => {
+      // Invalidate queries already in flight as well as pending timers.
+      focusCheckVersion += 1;
       if (focusLossTimerRef.current !== null) {
         window.clearTimeout(focusLossTimerRef.current);
         focusLossTimerRef.current = null;
       }
     };
     const checkFocusLoss = () => {
+      const version = focusCheckVersion;
       focusLossTimerRef.current = window.setTimeout(() => {
         focusLossTimerRef.current = null;
-        if (keepOnTop || Date.now() < activationGraceUntilRef.current) return;
+        if (disposed || version !== focusCheckVersion || keepOnTop || Date.now() < activationGraceUntilRef.current) return;
         void Promise.all([
           windowHandle.isFocused(),
           windowHandle.isMinimized(),
@@ -68,7 +74,7 @@ export function MainWindow() {
           windowHandle.outerSize(),
         ])
           .then(([focused, minimized, cursor, position, size]) => {
-            if (focused || minimized || Date.now() < activationGraceUntilRef.current) return;
+            if (disposed || version !== focusCheckVersion || keepOnTop || focused || minimized || Date.now() < activationGraceUntilRef.current) return;
             const insideWindow = cursor.x >= position.x
               && cursor.x < position.x + size.width
               && cursor.y >= position.y
@@ -79,12 +85,13 @@ export function MainWindow() {
       }, Math.max(250, activationGraceUntilRef.current - Date.now()));
     };
     void windowHandle.onFocusChanged(({ payload: focused }) => {
+      if (disposed) return;
       if (focused) {
         activationGraceUntilRef.current = Date.now() + 400;
         clearFocusLossTimer();
         void nativeInvoke<Translation | null>("get_latest_translation")
           .then((snapshot) => {
-            if (!snapshot || (snapshot.requestId ?? 0) < latestRequestId.current) return;
+            if (disposed || !snapshot || (snapshot.requestId ?? 0) < latestRequestId.current) return;
             applyTranslationSnapshot(snapshot);
           })
           .catch(() => undefined);
@@ -139,6 +146,7 @@ export function MainWindow() {
     if (isNewRequest) {
       setExpandedProviderIds(orderedSnapshot.results.map(translationResultKey));
       setShowQuickTranslate(false);
+      setScreenshotPhase("idle");
       displayedRequestId.current = snapshot.requestId;
     }
     setLoading(translationIsPending(orderedSnapshot));
@@ -175,9 +183,15 @@ export function MainWindow() {
       activationGraceUntilRef.current = Date.now() + 400;
       applyTranslationSnapshot(event.payload);
     });
-    const screenshotListener = listen<string>("screenshot-status", (event) => setScreenshotPhase(event.payload));
+    const screenshotListener = listen<string>("screenshot-status", ({ payload }) => {
+      // OCR finishing does not mean the new translation batch is ready yet.
+      setScreenshotPhase((phase) => payload === "idle" && phase === "recognizing" ? "preparing" : payload);
+    });
     const screenshotErrorListener = listen<TranslationError>("screenshot-error", ({ payload }) => {
-      if (payload.requestId >= latestRequestId.current) setNotice(payload.message);
+      if (payload.requestId >= latestRequestId.current) {
+        setScreenshotPhase("idle");
+        setNotice(payload.message);
+      }
     });
     const resultListener = listen<Translation>("translation-result", (event) => {
       activationGraceUntilRef.current = Date.now() + 400;
@@ -350,7 +364,7 @@ export function MainWindow() {
   }
 
   function toggleQuickTranslate() {
-    if (showQuickTranslate) {
+    if (quickTranslateVisible) {
       returnToFloatingTranslate();
       return;
     }
@@ -376,12 +390,12 @@ export function MainWindow() {
       </div>
       <div className="titlebar-actions">
         <button className="titlebar-icon-button" type="button" disabled={screenshotPhase !== "idle"}
-          aria-label="截图翻译" title="截图翻译（拖动框选，Esc 取消）"
+          aria-label="截图翻译" title={`截图翻译（${screenshotShortcut}，拖动框选，Esc 取消）`}
           onClick={() => void nativeInvoke<void>("screenshot_translate").catch((error) => setNotice(String(error)))}>
           <svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M8 8h8v8H8z" /></svg>
         </button>
-        <button className={`titlebar-quick-action${showQuickTranslate ? " is-active" : ""}`} type="button" onClick={toggleQuickTranslate} aria-label={showQuickTranslate ? "返回悬浮翻译" : "快速翻译"} title={showQuickTranslate ? "返回悬浮翻译" : "快速翻译"}>
-          {showQuickTranslate ? <ReturnToFloatIcon /> : <QuickTranslateIcon />}
+        <button className={`titlebar-quick-action${quickTranslateVisible ? " is-active" : ""}`} type="button" onClick={toggleQuickTranslate} aria-label={quickTranslateVisible ? "返回悬浮翻译" : "快速翻译"} title={quickTranslateVisible ? "返回悬浮翻译" : "快速翻译"}>
+          {quickTranslateVisible ? <ReturnToFloatIcon /> : <QuickTranslateIcon />}
         </button>
         <button className={`titlebar-icon-button titlebar-pin${keepOnTop ? " is-active" : ""}`} type="button" onClick={() => setKeepOnTop(!keepOnTop)} aria-label={keepOnTop ? "取消置顶" : "置顶"} aria-pressed={keepOnTop} title={keepOnTop ? "取消置顶" : "置顶"}>
           <Icon name="pin" />
@@ -397,16 +411,16 @@ export function MainWindow() {
         </button>
       </div>
     </header>
-    {screenshotPhase === "recognizing" && <div className="notice" role="status">正在本地识别截图文字…</div>}
-
-    <section className={`content${showQuickTranslate ? " quick-content" : ""}`}>
-      {showQuickTranslate ? <div className="quick-translate-page">
+    <section className={`content${quickTranslateVisible ? " quick-content" : ""}`}>
+      {quickTranslateVisible ? <div className="quick-translate-page">
         {!hasApiKey && <ProviderSetupNotice onOpenError={setNotice} />}
         <div className="quick-model-picker"><ModelPicker value={modelChoiceKey(quickTranslateProviderId, quickTranslateModelName)} choices={quickTranslateChoices} onChange={(choice) => { setQuickTranslateProviderId(choice.providerId); setQuickTranslateModelName(choice.model); }} ariaLabel="选择翻译模型" disabled={!quickTranslateChoices.length} /></div>
         <div className="input-card">
           <textarea autoComplete="off" ref={inputRef} id="translation-input" aria-label="输入文本" className={`${text.trim() && !containsCjk(text) ? "is-english" : "is-chinese"}${/[A-Za-z]/.test(text) ? " is-mixed-language" : ""}`} value={text} onChange={(event) => setText(event.target.value)} placeholder="输入要翻译的内容…" />
         </div>
         <div className="quick-translate-action"><span className="character-count">{text.length} 字符</span><button className="primary" disabled={loading || !text.trim()} onClick={() => void translate()}>{loading ? "翻译中…" : "翻译"}</button></div>
+      </div> : screenshotPhase !== "idle" ? <div className="notice" role="status">
+        {screenshotPhase === "recognizing" ? "正在本地识别截图文字…" : "正在准备截图翻译…"}
       </div> : result ? <div className="translation-result">
         <div className="provider-list">
           {result.results.map((providerResult) => {
@@ -462,7 +476,7 @@ export function MainWindow() {
         <div className="floating-empty-mark" aria-hidden="true"><QuickTranslateIcon /></div>
         <h1>选中文本即可翻译</h1>
         <p className="hint">点击选区旁的悬浮按钮开始翻译</p>
-      </div>}{notice && !(showQuickTranslate && !hasApiKey && notice === NO_ENABLED_PROVIDER_NOTICE) && (notice === NO_ENABLED_PROVIDER_NOTICE
+      </div>}{notice && !(quickTranslateVisible && !hasApiKey && notice === NO_ENABLED_PROVIDER_NOTICE) && (notice === NO_ENABLED_PROVIDER_NOTICE
         ? <ProviderSetupNotice onOpenError={setNotice} />
         : <p className="notice" role="status">{notice}</p>)}
     </section>

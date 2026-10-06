@@ -25,6 +25,7 @@ type UserPreferences = {
   sourceFont: string | null;
   translationFont: string | null;
   selectionShortcut: string;
+  screenshotShortcut: string;
   proxyMode: ProxyMode;
   proxyUrl: string;
   proxyType: ProxyType;
@@ -50,6 +51,7 @@ const DEFAULT_USER_PREFERENCES: UserPreferences = {
   sourceFont: null,
   translationFont: null,
   selectionShortcut: "Alt+T",
+  screenshotShortcut: "Alt+O",
   proxyMode: "disabled",
   proxyUrl: "",
   proxyType: "http",
@@ -326,6 +328,7 @@ export function useUserPreferences() {
     translationFont: preferences.translationFont,
     fontError,
     selectionShortcut: preferences.selectionShortcut,
+    screenshotShortcut: preferences.screenshotShortcut,
     proxyMode: preferences.proxyMode,
     proxyUrl: preferences.proxyUrl,
     proxyType: preferences.proxyType,

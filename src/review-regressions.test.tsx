@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProviderWrites } from "./providerWrites";
 import { useUserPreferences } from "./useUserPreferences";
@@ -20,7 +20,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("@tauri-apps/api/webviewWindow", () => ({ getCurrentWebviewWindow: () => ({ label: mocks.label }) }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onFocusChanged: vi.fn().mockResolvedValue(() => {}) }), cursorPosition: vi.fn() }));
 Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
-import App from "./App";
+import { renderWindowApp } from "./testUtils";
 
 const customA = "custom-00000000000000000000000000000001";
 const customB = "custom-00000000000000000000000000000002";
@@ -41,7 +41,7 @@ it("adds a new provider from its creation event without replacing the existing p
     if (command === "get_custom_providers") return Promise.resolve([customA]);
     return multiProviderMock(command, args);
   });
-  render(<App />);
+  await renderWindowApp();
   fireEvent.click(screen.getByRole("button", { name: "供应商" }));
   await screen.findByRole("button", { name: /Alpha/ });
   const handler = mocks.listen.mock.calls.find(([name]) => name === "provider-config-created")![1];
@@ -54,7 +54,7 @@ it("adds a new provider from its creation event without replacing the existing p
 it("does not borrow legacy credentials when fetching models for a new provider", async () => {
   mocks.label = "add-provider";
   mocks.invoke.mockImplementation((command: string) => command === "fetch_provider_models" ? Promise.resolve([]) : Promise.resolve(undefined));
-  render(<App />);
+  await renderWindowApp();
   fireEvent.click(screen.getByRole("button", { name: /获取/ }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("fetch_provider_models", expect.objectContaining({ apiKey: "", useStoredKey: false })));
 });
@@ -62,7 +62,7 @@ it("does not borrow legacy credentials when fetching models for a new provider",
 it("loads disabled legacy and multiple custom providers, saving and deleting only the selected instance", async () => {
   mocks.label = "settings";
   mocks.invoke.mockImplementation(multiProviderMock);
-  render(<App />);
+  await renderWindowApp();
   fireEvent.click(screen.getByRole("button", { name: "供应商" }));
   await screen.findByRole("button", { name: /Alpha/ });
   expect(screen.getByRole("button", { name: /Beta/ })).toBeInTheDocument();
@@ -84,7 +84,7 @@ it("loads disabled legacy and multiple custom providers, saving and deleting onl
 it("keeps identical model names distinct in custom-provider results and quick choices", async () => {
   mocks.label = "main";
   mocks.invoke.mockImplementation(multiProviderMock);
-  render(<App />);
+  await renderWindowApp();
   fireEvent.click(screen.getByRole("button", { name: "快速翻译" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "选择翻译模型" })).toHaveTextContent("shared-model"));
   fireEvent.click(screen.getByRole("button", { name: "选择翻译模型" }));
@@ -102,7 +102,7 @@ it("keeps identical model names distinct in custom-provider results and quick ch
   expect(screen.getByRole("button", { name: /shared-model\/Beta/ })).toBeInTheDocument();
 });
 afterEach(() => { cleanup(); mocks.listen.mockClear(); mocks.invoke.mockReset(); });
-function setup(label = "settings") {
+async function setup(label = "settings") {
   mocks.label = label;
   mocks.invoke.mockImplementation((command: string) => {
     if (command === "get_custom_providers") return Promise.resolve(["openai"]);
@@ -110,24 +110,24 @@ function setup(label = "settings") {
     if (command === "get_provider_config") return Promise.resolve({ vendorName: "Custom", apiKey: "test", baseUrl: "https://example.com", model: "model-a", models: ["model-a"] });
     return Promise.resolve(undefined);
   });
-  render(<App />);
+  await renderWindowApp();
   if (label === "settings") fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 }
 it("does not subscribe routine saves to navigation or draft replacement", async () => {
-  setup();
+  await setup();
   await screen.findByDisplayValue("test");
   fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
   expect(mocks.listen.mock.calls.some(([name]) => name === "provider-config-saved")).toBe(false);
   expect(screen.getByRole("heading", { name: "偏好" })).toBeInTheDocument();
 });
 it("retains the last saved model and explains how to disable translation", async () => {
-  setup();
+  await setup();
   fireEvent.click(await screen.findByRole("button", { name: "移除模型 model-a" }));
   expect(screen.getByText("model-a")).toHaveClass("model-name");
   expect(screen.getByText(/至少保留一个模型/)).toBeInTheDocument();
 });
 it("background results preserve quick input and collapsed model cards", async () => {
-  setup("main");
+  await setup("main");
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("get_enabled_providers", undefined));
   const handler = mocks.listen.mock.calls.find(([name]) => name === "translation-result")![1];
   const batch = { source: "hello", requestId: 1, results: [{ providerId: "deepseek", model: "model-a", translation: null, error: null }] };
@@ -189,7 +189,7 @@ it("restores the confirmed toggle state when storage rejects a preference", asyn
 });
 
 it("allows adding another provider while the legacy custom provider exists", async () => {
-  setup();
+  await setup();
   await screen.findByRole("button", { name: /Custom/ });
   const add = screen.getByRole("button", { name: /添加自定义供应商/ });
   fireEvent.click(add);
@@ -198,7 +198,7 @@ it("allows adding another provider while the legacy custom provider exists", asy
 });
 
 it("does not let an old same-batch snapshot erase completed translations", async () => {
-  setup("main");
+  await setup("main");
   await act(async () => { await Promise.resolve(); });
   const handler = mocks.listen.mock.calls.find(([name]) => name === "translation-result")![1];
   const row = { providerId: "deepseek", model: "model-a", translation: null, error: null };
@@ -218,12 +218,12 @@ it("keeps healthy quick models when another provider config cannot be read", asy
       : Promise.reject(new Error("broken config"));
     return Promise.resolve(undefined);
   });
-  render(<App />);
+  await renderWindowApp();
+  expect(await screen.findByText(/1 个供应商配置读取失败/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "快速翻译" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "选择翻译模型" })).toHaveTextContent("healthy-model"));
   fireEvent.click(screen.getByRole("button", { name: "选择翻译模型" }));
   expect(screen.getAllByRole("option")).toHaveLength(1);
-  expect(screen.getByText(/1 个供应商配置读取失败/)).toBeInTheDocument();
 });
 
 it("ignores an initial preference response older than a change event", async () => {

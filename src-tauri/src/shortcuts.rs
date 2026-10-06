@@ -1,17 +1,28 @@
-use std::sync::{mpsc, Mutex};
-use tauri::Manager;
+use std::sync::{mpsc, Mutex, atomic::{AtomicBool, Ordering}};
+use tauri::{Emitter, Manager};
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     System::Threading::GetCurrentThreadId,
     UI::{Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT},
-        WindowsAndMessaging::{GetMessageW, PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, WM_APP, WM_HOTKEY}},
+        WindowsAndMessaging::{GetForegroundWindow, GetMessageW, PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, WM_APP, WM_HOTKEY}},
 };
 
 pub fn default_shortcut() -> String { "Alt+T".into() }
+pub fn default_screenshot_shortcut() -> String { "Alt+O".into() }
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Action { Selection, Screenshot }
+impl Action { fn index(self) -> usize { match self { Self::Selection => 0, Self::Screenshot => 1 } } }
+static RECORDING: AtomicBool = AtomicBool::new(false);
 
 pub fn deserialize_shortcut<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let value = <String as serde::Deserialize>::deserialize(deserializer)?;
     Ok(parse(&value).map(|s| s.name).unwrap_or_else(|_| default_shortcut()))
+}
+pub fn deserialize_screenshot_shortcut<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = <String as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(parse(&value).map(|s| s.name).unwrap_or_else(|_| default_screenshot_shortcut()))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -38,53 +49,78 @@ pub fn parse(value: &str) -> Result<Shortcut, String> {
     Ok(Shortcut { name: canonical.join("+"), modifiers, key })
 }
 
-type Request = (Shortcut, mpsc::Sender<Result<(), String>>);
+struct Registration { id: i32, active: Option<Shortcut> }
+type Request = (Action, Shortcut, mpsc::Sender<Result<(), String>>);
 pub struct Shortcuts {
     thread_id: u32,
     sender: mpsc::Sender<Request>,
-    pub error: Mutex<Option<String>>,
+    errors: Mutex<[Option<String>; 2]>,
 }
 
 impl Shortcuts {
-    pub fn start(app: tauri::AppHandle, initial: &str) -> Result<Self, String> {
-        let initial = parse(initial)?;
+    pub fn start(app: tauri::AppHandle, selection: &str, screenshot: &str) -> Result<Self, String> {
+        let initial = [parse(selection)?, parse(screenshot)?];
         let (sender, receiver) = mpsc::channel::<Request>();
         let (ready, startup) = mpsc::sync_channel(1);
         std::thread::Builder::new().name("translation-shortcuts".into()).spawn(move || {
             let mut message = MSG::default();
             unsafe { let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE); }
-            let mut id = 1;
-            let mut active = None;
-            let error = register(id, &initial).err();
-            if error.is_none() { active = Some(initial); }
-            let _ = ready.send((unsafe { GetCurrentThreadId() }, error));
+            let mut registrations = [Registration { id: 2, active: None }, Registration { id: 4, active: None }];
+            let [selection, screenshot] = initial;
+            let errors = [
+                replace_action(&mut registrations, Action::Selection, selection, register, |_| {}).err(),
+                replace_action(&mut registrations, Action::Screenshot, screenshot, register, |_| {}).err(),
+            ];
+            let _ = ready.send((unsafe { GetCurrentThreadId() }, errors));
             while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
                 if message.message == WM_APP {
-                    while let Ok((candidate, response)) = receiver.try_recv() {
-                        let result = replace_registration(&mut active, &mut id, candidate, register,
+                    while let Ok((action, candidate, response)) = receiver.try_recv() {
+                        let result = replace_action(&mut registrations, action, candidate, register,
                             |old_id| { let _ = unsafe { UnregisterHotKey(None, old_id) }; });
                         let _ = response.send(result);
                     }
-                } else if message.message == WM_HOTKEY && message.wParam.0 == id as usize {
-                    if let Some(shortcut) = active.as_ref() {
-                        crate::trigger_selection_shortcut(app.clone(), shortcut.name.clone());
+                } else if message.message == WM_HOTKEY {
+                    for (index, registration) in registrations.iter().enumerate() {
+                        if message.wParam.0 != registration.id as usize { continue; }
+                        if let Some(shortcut) = registration.active.as_ref() {
+                            let settings_focused = app.get_webview_window("settings").and_then(|window| window.hwnd().ok())
+                                .is_some_and(|hwnd| hwnd.0 == unsafe { GetForegroundWindow() }.0);
+                            if RECORDING.load(Ordering::Relaxed) && settings_focused {
+                                let _ = app.emit_to("settings", "shortcut-recorded", &shortcut.name);
+                            } else if index == Action::Selection.index() {
+                                crate::trigger_selection_shortcut(app.clone(), shortcut.name.clone());
+                            } else if !crate::screenshot::is_active() {
+                                crate::trigger_screenshot(app.clone());
+                            }
+                        }
                     }
                 }
             }
-            if active.is_some() { let _ = unsafe { UnregisterHotKey(None, id) }; }
+            for registration in registrations {
+                if registration.active.is_some() { let _ = unsafe { UnregisterHotKey(None, registration.id) }; }
+            }
         }).map_err(|e| e.to_string())?;
-        let (thread_id, error) = startup.recv().map_err(|e| e.to_string())?;
-        Ok(Self { thread_id, sender, error: Mutex::new(error) })
+        let (thread_id, errors) = startup.recv().map_err(|e| e.to_string())?;
+        Ok(Self { thread_id, sender, errors: Mutex::new(errors) })
     }
 
-    pub fn set(&self, value: &str) -> Result<(), String> {
+    pub fn set(&self, action: Action, value: &str) -> Result<(), String> {
         let (response, result) = mpsc::channel();
-        self.sender.send((parse(value)?, response)).map_err(|_| "快捷键服务不可用，请重启软件。")?;
+        self.sender.send((action, parse(value)?, response)).map_err(|_| "快捷键服务不可用，请重启软件。")?;
         unsafe { PostThreadMessageW(self.thread_id, WM_APP, WPARAM(0), LPARAM(0)) }.map_err(|e| e.to_string())?;
         result.recv().map_err(|_| "快捷键服务不可用，请重启软件。")??;
-        *self.error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.errors.lock().unwrap_or_else(|e| e.into_inner())[action.index()] = None;
         Ok(())
     }
+}
+
+fn replace_action(registrations: &mut [Registration; 2], action: Action, candidate: Shortcut,
+    register: impl FnOnce(i32, &Shortcut) -> Result<(), String>, unregister: impl FnOnce(i32)) -> Result<(), String> {
+    if registrations[1 - action.index()].active.as_ref() == Some(&candidate) {
+        return Err("截图翻译与划词翻译不能使用相同的快捷键。".into());
+    }
+    let registration = &mut registrations[action.index()];
+    replace_registration(&mut registration.active, &mut registration.id, candidate, register, unregister)
 }
 
 fn register(id: i32, shortcut: &Shortcut) -> Result<(), String> {
@@ -97,7 +133,7 @@ fn replace_registration(
     register: impl FnOnce(i32, &Shortcut) -> Result<(), String>, unregister: impl FnOnce(i32),
 ) -> Result<(), String> {
     if active.as_ref() == Some(&candidate) { return Ok(()); }
-    let next_id = if *id == 1 { 2 } else { 1 };
+    let next_id = if *id % 2 == 1 { *id + 1 } else { *id - 1 };
     // Keep the previous registration until the new combination is secured.
     register(next_id, &candidate)?;
     if active.is_some() { unregister(*id); }
@@ -107,9 +143,16 @@ fn replace_registration(
 }
 
 #[tauri::command]
-pub fn get_shortcut_error(app: tauri::AppHandle) -> Option<String> {
-    app.try_state::<Shortcuts>().map(|s| s.error.lock().unwrap_or_else(|e| e.into_inner()).clone())
+pub fn get_shortcut_error(app: tauri::AppHandle, action: Option<Action>) -> Option<String> {
+    app.try_state::<Shortcuts>().map(|s| s.errors.lock().unwrap_or_else(|e| e.into_inner())[action.unwrap_or(Action::Selection).index()].clone())
         .unwrap_or(Some("快捷键服务不可用，请重启软件。".into()))
+}
+
+#[tauri::command]
+pub fn set_shortcut_recording(window: tauri::WebviewWindow, recording: bool) -> Result<(), String> {
+    if window.label() != "settings" { return Err("只能在设置窗口录制快捷键。".into()); }
+    RECORDING.store(recording, Ordering::Relaxed);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -138,5 +181,38 @@ mod tests {
         assert_eq!(active.as_ref().unwrap().name, "Ctrl+Q");
         replace_registration(&mut active, &mut id, parse("Ctrl+Q").unwrap(),
             |_, _| panic!("unchanged shortcut must not be registered twice"), |_| panic!()).unwrap();
+    }
+
+    #[test]
+    fn screenshot_registration_uses_independent_ids_and_preserves_selection_on_conflict() {
+        let mut registrations = [Registration { id: 1, active: Some(parse("Alt+T").unwrap()) },
+            Registration { id: 3, active: Some(parse(&default_screenshot_shortcut()).unwrap()) }];
+        assert_eq!(parse(&default_screenshot_shortcut()).unwrap().key, 0x4f);
+        assert!(replace_action(&mut registrations, Action::Screenshot, parse("Alt+T").unwrap(),
+            |_, _| panic!("must reject the other action's shortcut"), |_| panic!("must retain both registrations")).is_err());
+        assert!(replace_action(&mut registrations, Action::Screenshot, parse("Ctrl+S").unwrap(),
+            |_, _| Err("occupied".into()), |_| panic!("must retain the screenshot registration")).is_err());
+        assert_eq!(registrations[0].active.as_ref().unwrap().name, "Alt+T");
+        assert_eq!(registrations[1].active.as_ref().unwrap().name, "Alt+O");
+        let events = std::cell::RefCell::new(Vec::new());
+        replace_action(&mut registrations, Action::Screenshot, parse("Ctrl+S").unwrap(),
+            |id, _| { events.borrow_mut().push(("register", id)); Ok(()) },
+            |id| events.borrow_mut().push(("unregister", id))).unwrap();
+        assert_eq!(*events.borrow(), [("register", 4), ("unregister", 3)]);
+        assert_eq!(registrations[0].id, 1);
+        replace_action(&mut registrations, Action::Screenshot, parse("Alt+O").unwrap(),
+            |id, _| { assert_eq!(id, 3); Ok(()) }, |id| assert_eq!(id, 4)).unwrap();
+        assert_eq!(registrations[0].active.as_ref().unwrap().name, "Alt+T");
+    }
+
+    #[test]
+    fn a_failed_selection_startup_does_not_prevent_screenshot_registration() {
+        let mut registrations = [Registration { id: 2, active: None }, Registration { id: 4, active: None }];
+        assert!(replace_action(&mut registrations, Action::Selection, parse("Alt+T").unwrap(),
+            |_, _| Err("occupied".into()), |_| panic!("no previous registration")).is_err());
+        replace_action(&mut registrations, Action::Screenshot, parse("Alt+O").unwrap(),
+            |id, _| { assert_eq!(id, 3); Ok(()) }, |_| panic!("no previous registration")).unwrap();
+        assert!(registrations[0].active.is_none());
+        assert_eq!(registrations[1].active.as_ref().unwrap().name, "Alt+O");
     }
 }

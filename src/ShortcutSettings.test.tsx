@@ -62,7 +62,7 @@ it("reports registration conflicts and retains the previous shortcut", async () 
 });
 
 it("rejects incomplete and reserved combinations and shows startup errors", async () => {
-  invoke.mockResolvedValue("Alt+T 注册失败");
+  invoke.mockImplementation((_command, args) => Promise.resolve(args?.action === "screenshot" ? null : "Alt+T 注册失败"));
   render(<ShortcutSettings shortcut="Alt+T" />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Alt+T 注册失败");
   const button = screen.getByRole("button", { name: "设置划词翻译快捷键" });
@@ -80,7 +80,7 @@ it("can record the current global shortcut consumed by Windows", async () => {
   render(<ShortcutSettings shortcut="Alt+T" />);
   const button = screen.getByRole("button", { name: "设置划词翻译快捷键" });
   fireEvent.click(button);
-  await waitFor(() => expect(listen).toHaveBeenCalledWith("selection-shortcut-recorded", expect.any(Function)));
+  await waitFor(() => expect(listen).toHaveBeenCalledWith("shortcut-recorded", expect.any(Function)));
   const handler = listen.mock.calls[0][1];
   await act(async () => handler({ payload: "Alt+T" }));
   expect(invoke).toHaveBeenCalledWith("set_user_preference", { preference: "selectionShortcut", value: "Alt+T" });
@@ -102,10 +102,60 @@ it("ignores duplicate native key events while a save is pending", async () => {
 it("does not overwrite a new save error with a delayed startup status", async () => {
   let complete!: (value: string) => void;
   const startup = new Promise<string>((resolve) => { complete = resolve; });
-  invoke.mockImplementation((command) => command === "get_shortcut_error" ? startup : Promise.reject("新的快捷键已被占用"));
+  invoke.mockImplementation((command, args) => command === "get_shortcut_error"
+    ? args?.action === "screenshot" ? Promise.resolve(null) : startup : Promise.reject("新的快捷键已被占用"));
   render(<ShortcutSettings shortcut="Alt+Q" />);
   fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("新的快捷键已被占用");
   await act(async () => complete("旧的启动错误"));
   expect(screen.getByRole("alert")).toHaveTextContent("新的快捷键已被占用");
+});
+
+it("configures screenshot translation independently and restores Alt+O", async () => {
+  const { rerender } = render(<ShortcutSettings shortcut="Alt+T" />);
+  const button = screen.getByRole("button", { name: "设置截图翻译快捷键" });
+  const reset = screen.getByRole("button", { name: "恢复截图翻译默认快捷键" });
+  expect(button).toHaveTextContent("Alt+O");
+  expect(reset).toBeDisabled();
+  fireEvent.click(button);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("set_shortcut_recording", { recording: true }));
+  fireEvent.keyDown(button, { key: "s", ctrlKey: true, shiftKey: true });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("set_user_preference", { preference: "screenshotShortcut", value: "Ctrl+Shift+S" }));
+  await waitFor(() => expect(button).not.toBeDisabled());
+  expect(invoke).toHaveBeenCalledWith("set_shortcut_recording", { recording: false });
+  rerender(<ShortcutSettings shortcut="Alt+T" screenshotShortcut="Ctrl+Shift+S" />);
+  fireEvent.click(reset);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("set_user_preference", { preference: "screenshotShortcut", value: "Alt+O" }));
+  expect(screen.getByRole("button", { name: "设置划词翻译快捷键" })).toHaveTextContent("Alt+T");
+});
+
+it("records the registered screenshot hotkey and stops native recording on blur", async () => {
+  render(<ShortcutSettings shortcut="Alt+T" />);
+  const button = screen.getByRole("button", { name: "设置截图翻译快捷键" });
+  fireEvent.click(button);
+  await waitFor(() => expect(listen).toHaveBeenCalledWith("shortcut-recorded", expect.any(Function)));
+  const handler = listen.mock.calls[0][1];
+  await act(async () => handler({ payload: "Alt+O" }));
+  expect(invoke).toHaveBeenCalledWith("set_user_preference", { preference: "screenshotShortcut", value: "Alt+O" });
+  await waitFor(() => expect(button).not.toBeDisabled());
+  fireEvent.click(button);
+  fireEvent.blur(window);
+  await waitFor(() => expect(button).toHaveTextContent("Alt+O"));
+  expect(invoke).toHaveBeenCalledWith("set_shortcut_recording", { recording: false });
+});
+
+it("shows a screenshot registration conflict without changing the selection shortcut", async () => {
+  invoke.mockImplementation((command, args) => {
+    if (command === "get_shortcut_error" && args?.action === "screenshot") return Promise.resolve("Alt+O 注册失败");
+    if (command === "set_user_preference") return Promise.reject("截图翻译与划词翻译不能使用相同的快捷键。");
+    return Promise.resolve(null);
+  });
+  render(<ShortcutSettings shortcut="Alt+T" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Alt+O 注册失败");
+  const button = screen.getByRole("button", { name: "设置截图翻译快捷键" });
+  fireEvent.click(button);
+  fireEvent.keyDown(button, { key: "t", altKey: true });
+  expect(await screen.findByRole("alert")).toHaveTextContent("不能使用相同的快捷键");
+  expect(button).toHaveTextContent("Alt+O");
+  expect(screen.getByRole("button", { name: "设置划词翻译快捷键" })).toHaveTextContent("Alt+T");
 });

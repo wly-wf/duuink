@@ -25,6 +25,83 @@ beforeEach(() => {
 afterEach(cleanup);
 const emit = (name: string, payload: unknown) => act(() => mocks.listeners.get(name)!({ payload }));
 
+it("does not show the previous result while capture, OCR, or new-batch preparation is in progress", async () => {
+  render(<MainWindow />);
+  await screen.findByRole("button", { name: "截图翻译" });
+  const previous = { source: "Previous screenshot", requestId: 2, results: [
+    { providerId: "deepseek", model: "chat", revision: 0, targetLanguage: "zh", translation: "上次截图的译文" },
+  ] };
+  emit("translation-result", previous);
+  expect(screen.getAllByText("上次截图的译文").length).toBeGreaterThan(0);
+
+  emit("screenshot-status", "selecting");
+  // The native window is restored before OCR begins and before a new batch exists.
+  expect(screen.queryAllByText("上次截图的译文")).toHaveLength(0);
+  emit("translation-window:open", undefined);
+  emit("screenshot-status", "recognizing");
+  expect(screen.queryAllByText("上次截图的译文")).toHaveLength(0);
+  emit("screenshot-status", "idle");
+  // OCR's idle event precedes asynchronous provider setup / translation-started.
+  expect(screen.queryAllByText("上次截图的译文")).toHaveLength(0);
+  emit("translation-result", { ...previous, results: [{ ...previous.results[0], revision: 1 }] });
+  expect(screen.queryAllByText("上次截图的译文")).toHaveLength(0);
+
+  emit("translation-started", { source: "Current screenshot", requestId: 3, results: [
+    { providerId: "deepseek", model: "chat", revision: 0, targetLanguage: "zh", translation: null },
+  ] });
+  expect(screen.getAllByText("Current screenshot").length).toBeGreaterThan(0);
+  expect(screen.queryAllByText("上次截图的译文")).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "截图翻译" })).toBeEnabled();
+});
+
+it("preserves the previous result if screenshot selection is cancelled or OCR fails", async () => {
+  render(<MainWindow />);
+  await screen.findByRole("button", { name: "截图翻译" });
+  emit("translation-result", { source: "Previous screenshot", requestId: 2, results: [
+    { providerId: "deepseek", model: "chat", revision: 0, targetLanguage: "zh", translation: "上次截图的译文" },
+  ] });
+  emit("screenshot-status", "selecting");
+  emit("screenshot-status", "idle");
+  expect(screen.getAllByText("上次截图的译文").length).toBeGreaterThan(0);
+  emit("screenshot-status", "selecting");
+  emit("screenshot-status", "recognizing");
+  emit("screenshot-status", "idle");
+  emit("screenshot-error", { requestId: 3, message: "未识别到文字" });
+  expect(screen.getByText("未识别到文字")).toBeInTheDocument();
+  expect(screen.getAllByText("上次截图的译文").length).toBeGreaterThan(0);
+  expect(screen.getByRole("button", { name: /当前译为中文.*仅此模型/ })).toBeEnabled();
+});
+
+it("prepares the result view before capture restores a window that was showing quick translation", async () => {
+  render(<MainWindow />);
+  await screen.findByRole("button", { name: "截图翻译" });
+  emit("quick-translate:open", undefined);
+  expect(screen.getByRole("textbox", { name: "输入文本" })).toBeInTheDocument();
+
+  emit("screenshot-status", "selecting");
+  // Native capture restores the window before translation-window:open arrives.
+  expect(screen.queryByRole("textbox", { name: "输入文本" })).not.toBeInTheDocument();
+  emit("translation-window:open", undefined);
+  emit("screenshot-status", "recognizing");
+  expect(screen.queryByRole("textbox", { name: "输入文本" })).not.toBeInTheDocument();
+  emit("screenshot-status", "idle");
+  expect(screen.queryByRole("textbox", { name: "输入文本" })).not.toBeInTheDocument();
+  emit("translation-started", { source: "Hello", requestId: 10, results: [
+    { providerId: "deepseek", model: "chat", revision: 0, targetLanguage: "zh", translation: null },
+  ] });
+  expect(screen.getByRole("button", { name: /当前译为中文.*仅此模型/ })).toBeInTheDocument();
+});
+
+it("restores the quick translation draft when screenshot selection is cancelled", async () => {
+  render(<MainWindow />);
+  await screen.findByRole("button", { name: "截图翻译" });
+  emit("quick-translate:open", undefined);
+  fireEvent.change(screen.getByRole("textbox", { name: "输入文本" }), { target: { value: "Keep this draft" } });
+  emit("screenshot-status", "selecting");
+  emit("screenshot-status", "idle");
+  expect(screen.getByRole("textbox", { name: "输入文本" })).toHaveValue("Keep this draft");
+});
+
 it("starts native capture, shows local OCR progress, and receives normal per-model translation results", async () => {
   render(<MainWindow />);
   const button = await screen.findByRole("button", { name: "截图翻译" });
@@ -33,10 +110,11 @@ it("starts native capture, shows local OCR progress, and receives normal per-mod
   emit("screenshot-status", "selecting"); expect(button).toBeDisabled();
   emit("screenshot-status", "recognizing");
   expect(screen.getByRole("status")).toHaveTextContent("正在本地识别截图文字");
-  emit("screenshot-status", "idle"); expect(button).toBeEnabled();
+  emit("screenshot-status", "idle"); expect(button).toBeDisabled();
   emit("translation-result", { source: "Hello 世界", requestId: 10, targetLanguage: "zh", results: [
     { providerId: "deepseek", model: "chat", revision: 0, targetLanguage: "zh", translation: "你好世界" },
   ] });
+  expect(button).toBeEnabled();
   expect(screen.getByRole("button", { name: /当前译为中文.*仅此模型/ })).toBeEnabled();
   expect(screen.getByText("你好世界", { selector: ".translation:not(.text-measure) p" })).toBeInTheDocument();
   expect(mocks.invoke.mock.calls.some(([command]) => command === "translate_text")).toBe(false);

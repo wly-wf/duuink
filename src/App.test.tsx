@@ -35,7 +35,9 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 
 Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
 
-import App, { ExpandableText } from "./App";
+import { WindowApp as App } from "./WindowApp";
+import { ExpandableText } from "./sharedUI";
+import { renderWindowApp } from "./testUtils";
 import type { Translation } from "./providerCatalog";
 import { SelectionFloat } from "./SelectionFloat";
 
@@ -102,8 +104,8 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "翻译选中文本" })).not.toBe(firstAnimatedButton);
   });
 
-  it("starts dragging only after the title bar is moved", () => {
-    render(<App />);
+  it("starts dragging only after the title bar is moved", async () => {
+    await renderWindowApp();
 
     const titlebar = screen.getByRole("banner");
 
@@ -116,23 +118,23 @@ describe("App", () => {
     fireEvent.mouseUp(window);
   });
 
-  it("keeps settings out of the title bar", () => {
-    render(<App />);
+  it("keeps settings out of the title bar", async () => {
+    await renderWindowApp();
 
     expect(screen.queryByRole("button", { name: "设置" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "关闭" })).toBeInTheDocument();
   });
 
-  it("minimizes the translation window without hiding its taskbar entry", () => {
-    render(<App />);
+  it("minimizes the translation window without hiding its taskbar entry", async () => {
+    await renderWindowApp();
 
     fireEvent.click(screen.getByRole("button", { name: "最小化" }));
 
     expect(invokeMock).toHaveBeenCalledWith("minimize_window", undefined);
   });
 
-  it("opens the floating translation state by default and keeps quick translation behind its entry", () => {
-    render(<App />);
+  it("opens the floating translation state by default and keeps quick translation behind its entry", async () => {
+    await renderWindowApp();
 
     expect(screen.getByRole("heading", { name: "选中文本即可翻译" })).toBeInTheDocument();
     expect(screen.getByText("点击选区旁的悬浮按钮开始翻译")).toBeInTheDocument();
@@ -156,15 +158,15 @@ describe("App", () => {
     expect(document.querySelector(".content")).not.toHaveClass("quick-content");
   });
 
-  it("provides a separate settings-window entry point", () => {
-    render(<App />);
+  it("provides a separate settings-window entry point", async () => {
+    await renderWindowApp();
 
     expect(screen.getByRole("button", { name: "更多操作" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "厂商接口配置" })).not.toBeInTheDocument();
   });
 
-  it("toggles the translation window pin from the title bar", () => {
-    render(<App />);
+  it("toggles the translation window pin from the title bar", async () => {
+    await renderWindowApp();
 
     const pinButton = screen.getByRole("button", { name: "置顶" });
     expect(pinButton).toHaveAttribute("aria-pressed", "false");
@@ -174,9 +176,9 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "取消置顶" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("renders the multi-page settings window", () => {
+  it("renders the multi-page settings window", async () => {
     mockWindowLabel("settings");
-    render(<App />);
+    await renderWindowApp();
 
     expect(screen.queryByRole("heading", { name: "偏好设置" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "偏好设置" })).toHaveClass("is-active");
@@ -184,6 +186,7 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "快捷键" }));
     expect(screen.getByRole("heading", { name: "快捷键" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "设置划词翻译快捷键" })).toHaveTextContent("Alt+T");
+    expect(screen.getByRole("button", { name: "设置截图翻译快捷键" })).toHaveTextContent("Alt+O");
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     expect(screen.getByRole("heading", { name: "厂商接口配置" })).toBeInTheDocument();
@@ -225,9 +228,9 @@ describe("App", () => {
     expect(screen.getAllByRole("button", { name: "测试连接" })).toHaveLength(1);
   });
 
-  it("keeps every settings page in the same content area and returns to its top", () => {
+  it("keeps every settings page in the same content area and returns to its top", async () => {
     mockWindowLabel("settings");
-    const { container } = render(<App />);
+    const { container } = await renderWindowApp();
     const main = container.querySelector<HTMLElement>(".settings-main")!;
     const content = main.querySelector(".settings-content-page");
     for (const name of ["供应商", "快捷键", "网络代理", "关于", "偏好设置"]) {
@@ -245,9 +248,9 @@ describe("App", () => {
     }
   });
 
-  it("renders the about page information and project links", () => {
+  it("renders the about page information and project links", async () => {
     mockWindowLabel("settings");
-    const { container } = render(<App />);
+    const { container } = await renderWindowApp();
 
     fireEvent.click(screen.getByRole("button", { name: "关于" }));
 
@@ -284,12 +287,12 @@ describe("App", () => {
     expect(container).toBeEmptyDOMElement();
     expect(invokeMock).not.toHaveBeenCalledWith("add_provider_window_ready", undefined);
     await act(async () => loaded.resolve({ default: App }));
-    expect(invokeMock).toHaveBeenCalledWith("add_provider_window_ready", undefined);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("add_provider_window_ready", undefined));
   });
 
-  it("renders add-provider in its own window with a unified close action", () => {
+  it("renders add-provider in its own window with a unified close action", async () => {
     mockWindowLabel("add-provider");
-    render(<App />);
+    await renderWindowApp();
 
     expect(screen.getByRole("heading", { name: "添加自定义供应商" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "返回设置" })).not.toBeInTheDocument();
@@ -317,7 +320,7 @@ describe("App", () => {
       if (command === "fetch_provider_models") return Promise.resolve(["agnes-2.0-flash", "agnes-2.5-pro"]);
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
 
     fireEvent.change(screen.getByLabelText("供应商名称"), { target: { value: "modelscope" } });
     fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "modelscope-key" } });
@@ -344,9 +347,9 @@ describe("App", () => {
     }));
   });
 
-  it("preserves the case of a custom provider's first-character icon", () => {
+  it("preserves the case of a custom provider's first-character icon", async () => {
     mockWindowLabel("add-provider");
-    render(<App />);
+    await renderWindowApp();
 
     fireEvent.change(screen.getByLabelText("供应商名称"), { target: { value: "Agnes" } });
 
@@ -355,7 +358,7 @@ describe("App", () => {
 
   it("requires a provider name and API Key before adding a custom provider", async () => {
     mockWindowLabel("add-provider");
-    render(<App />);
+    await renderWindowApp();
 
     fireEvent.click(screen.getByRole("button", { name: "添加接口" }));
     expect(screen.getByRole("status")).toHaveTextContent("请填写供应商名称。");
@@ -372,7 +375,7 @@ describe("App", () => {
       if (command === "get_enabled_providers") return Promise.resolve(["deepseek", "xiaomi"]);
       return Promise.resolve(undefined);
     });
-    const { container } = render(<App />);
+    const { container } = await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     await waitFor(() => expect(container.querySelectorAll(".provider-list-status-dot.is-enabled")).toHaveLength(2));
@@ -390,7 +393,7 @@ describe("App", () => {
       });
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     const providerList = screen.getByRole("navigation", { name: "供应商列表" });
@@ -417,7 +420,7 @@ describe("App", () => {
       if (command === "set_provider_enabled") return Promise.resolve(["deepseek", "xiaomi"]);
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     fireEvent.click(screen.getByRole("button", { name: /Xiaomi MiMo/ }));
@@ -453,7 +456,7 @@ describe("App", () => {
       if (command === "set_provider_enabled") return Promise.resolve([]);
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     const enabledSwitch = screen.getByRole("checkbox", { name: "启用此翻译模型" });
@@ -474,7 +477,7 @@ describe("App", () => {
       if (command === "get_provider_config") return Promise.resolve(null);
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     await waitFor(() => expect(screen.getByLabelText("API 地址")).toHaveValue("https://api.deepseek.com"));
@@ -502,7 +505,7 @@ describe("App", () => {
       if (command === "get_provider_config") return config.promise;
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -523,7 +526,7 @@ describe("App", () => {
       if (command === "get_provider_config") return Promise.resolve(null);
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     const name = await screen.findByText("deepseek-flash");
@@ -560,7 +563,7 @@ describe("App", () => {
       if (command === "delete_custom_provider") return Promise.resolve(["deepseek"]);
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     const customProvider = await screen.findByRole("button", { name: /魔搭社区/ });
@@ -591,7 +594,7 @@ describe("App", () => {
       if (command === "fetch_provider_models") return modelRequest.promise;
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     await waitFor(() => expect(screen.getByLabelText("API Key")).toHaveValue("saved-key"));
@@ -653,7 +656,7 @@ describe("App", () => {
       if (command === "fetch_provider_models") return Promise.reject("请先保存 qwen 的 API Key。");
       return Promise.resolve(undefined);
     });
-    const { container } = render(<App />);
+    const { container } = await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     fireEvent.click(screen.getByRole("button", { name: /阿里云百炼/ }));
@@ -682,7 +685,7 @@ describe("App", () => {
       }
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     await waitFor(() => expect(screen.getByLabelText("API Key")).toHaveValue("saved-key"));
@@ -715,7 +718,7 @@ describe("App", () => {
       }
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
@@ -745,7 +748,7 @@ describe("App", () => {
       }
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "供应商" }));
 
     fireEvent.click(screen.getByRole("button", { name: "获取" }));
@@ -771,7 +774,7 @@ describe("App", () => {
       });
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     await waitFor(() => expect(listenMock).toHaveBeenCalledWith("translation-result", expect.any(Function)));
     const handler = listenMock.mock.calls.find(([name]) => name === "translation-result")![1];
     act(() => handler({ payload: {
@@ -803,7 +806,7 @@ describe("App", () => {
       if (command === "retranslate_model") return args?.provider === "deepseek" ? first.promise : second.promise;
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     await waitFor(() => expect(listenMock).toHaveBeenCalledWith("translation-result", expect.any(Function)));
     const resultHandler = listenMock.mock.calls.find(([name]) => name === "translation-result")![1];
     const startedHandler = listenMock.mock.calls.find(([name]) => name === "translation-started")![1];
@@ -863,7 +866,7 @@ describe("App", () => {
       });
       return Promise.resolve(undefined);
     });
-    const { container } = render(<App />);
+    const { container } = await renderWindowApp();
 
     fireEvent.click(screen.getByRole("button", { name: "快速翻译" }));
     const modelPicker = screen.getByRole("button", { name: "选择翻译模型" });
@@ -897,7 +900,7 @@ describe("App", () => {
       }
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
 
     fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
     const defaultModelEntry = screen.getByRole("button", { name: "设置默认快速翻译模型" });
@@ -928,7 +931,7 @@ describe("App", () => {
       }
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
     const toggle = screen.getByRole("checkbox", { name: "启动时自动运行" });
     await waitFor(() => expect(toggle).toBeEnabled());
@@ -954,7 +957,7 @@ describe("App", () => {
       if (command === "set_autostart") return Promise.resolve(true);
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("读取开机自启动设置失败"));
     fireEvent.click(screen.getByRole("checkbox", { name: "启动时自动运行" }));
@@ -979,7 +982,7 @@ describe("App", () => {
       });
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
 
     fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
     expect(screen.queryByText("外观与行为")).not.toBeInTheDocument();
@@ -1032,7 +1035,7 @@ describe("App", () => {
       if (command === "set_user_preference") return Promise.resolve({ [String(args?.preference)]: args?.value });
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
     const source = screen.getByRole("button", { name: "选择原文字体" });
     const translation = screen.getByRole("button", { name: "选择译文字体" });
@@ -1083,7 +1086,7 @@ describe("App", () => {
       if (command === "set_user_preference") return Promise.resolve(args ?? {});
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
 
     fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
     // Wait for the stored preferences to load before driving the stepper.
@@ -1133,7 +1136,7 @@ describe("App", () => {
       if (command === "set_user_preference") return Promise.reject(new Error("sourceFontSize must be between 12 and 24"));
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
 
     fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
     const sourceFontSizeStepper = await screen.findByRole("spinbutton", { name: "原文字号" });
@@ -1173,7 +1176,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
 
-    render(<App />);
+    await renderWindowApp();
 
     await waitFor(() => expect(document.documentElement).toHaveAttribute("data-theme", "light"));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
@@ -1199,7 +1202,7 @@ describe("App", () => {
       if (command === "test_proxy_connection") return Promise.resolve("连接成功（HTTP 200）");
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
 
     fireEvent.click(screen.getByRole("button", { name: "网络代理" }));
     expect(screen.queryByRole("heading", { level: 1, name: "网络代理" })).not.toBeInTheDocument();
@@ -1236,7 +1239,7 @@ describe("App", () => {
       if (command === "get_preferences") return Promise.resolve({ autoSelection: true, keepOnTop: false, quickTranslateProvider: null });
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
 
     fireEvent.click(screen.getByRole("button", { name: "快速翻译" }));
     fireEvent.change(screen.getByLabelText("输入文本"), { target: { value: "hello" } });
@@ -1256,7 +1259,7 @@ describe("App", () => {
       if (command === "get_enabled_providers") return Promise.resolve([]);
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
     const errorHandler = listenMock.mock.calls.find(([eventName]) => eventName === "translation-error")?.[1];
 
     act(() => errorHandler({
@@ -1312,7 +1315,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
 
-    const { container } = render(<App />);
+    const { container } = await renderWindowApp();
 
     await waitFor(() => {
       expect(container.querySelector(".source:not(.text-measure)")).toHaveTextContent("Known source text");
@@ -1357,7 +1360,7 @@ describe("App", () => {
       });
       return Promise.resolve(undefined);
     });
-    const { container } = render(<App />);
+    const { container } = await renderWindowApp();
 
     await waitFor(() => expect(
       Array.from(container.querySelectorAll(".provider-heading strong")).map((node) => node.textContent),
@@ -1385,7 +1388,7 @@ describe("App", () => {
       });
       return Promise.resolve(undefined);
     });
-    render(<App />);
+    await renderWindowApp();
 
     expect(await screen.findByText("agnes-2.5-flash/Agnes")).toBeInTheDocument();
     expect(screen.queryByText("agnes-2.5-flash/OpenAI 兼容接口")).not.toBeInTheDocument();
@@ -1402,7 +1405,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
 
-    const { container } = render(<App />);
+    const { container } = await renderWindowApp();
 
     await waitFor(() => {
       const sourceParagraphs = Array.from(container.querySelectorAll(".source:not(.text-measure) .text-paragraph"));
@@ -1423,7 +1426,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
 
-    const { container } = render(<App />);
+    const { container } = await renderWindowApp();
 
     await waitFor(() => {
       const sourceParagraphs = Array.from(container.querySelectorAll(".source:not(.text-measure) .text-paragraph"));
@@ -1445,7 +1448,7 @@ describe("App", () => {
       return Promise.resolve(undefined);
     });
 
-    const { container } = render(<App />);
+    const { container } = await renderWindowApp();
 
     await waitFor(() => {
       const sourceParagraphs = Array.from(container.querySelectorAll(".source:not(.text-measure) .text-paragraph"));

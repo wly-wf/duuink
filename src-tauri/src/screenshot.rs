@@ -2,7 +2,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::{core::w, Win32::{
     Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-    Graphics::{Dwm::DwmFlush, Gdi::*},
+    Graphics::{Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED}, Gdi::*},
     UI::{HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
         Input::KeyboardAndMouse::{SetCapture, ReleaseCapture}, WindowsAndMessaging::*},
 }};
@@ -17,6 +17,24 @@ impl CaptureGuard {
     }
 }
 impl Drop for CaptureGuard { fn drop(&mut self) { ACTIVE.store(false, Ordering::Release); } }
+
+// Run on the window's UI thread so the hide is applied before synchronizing DWM.
+pub(crate) fn hide_without_transition(hwnd: HWND, previously_disabled: bool, hide: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    struct RestoreTransitions(HWND, i32);
+    impl Drop for RestoreTransitions {
+        fn drop(&mut self) {
+            unsafe { let _ = DwmSetWindowAttribute(self.0, DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&self.1 as *const i32).cast(), std::mem::size_of::<i32>() as u32); }
+        }
+    }
+    let disabled = 1i32;
+    unsafe { DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED,
+        (&disabled as *const i32).cast(), std::mem::size_of::<i32>() as u32) }
+        .map_err(|error| format!("无法关闭截图窗口的隐藏动画：{error}"))?;
+    let _restore = RestoreTransitions(hwnd, i32::from(previously_disabled));
+    hide()?;
+    unsafe { DwmFlush() }.map_err(|error| format!("无法等待截图窗口隐藏完成：{error}"))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Region { pub x: i32, pub y: i32, pub width: i32, pub height: i32 }
@@ -105,7 +123,7 @@ impl Drop for Dib {
 }
 
 struct Overlay {
-    original: Dib, dimmed: Dib, start: Option<POINT>, end: POINT,
+    original: Dib, dimmed: Dib, frame: Dib, start: Option<POINT>, end: POINT,
     selected: Option<Region>, done: bool,
 }
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -121,7 +139,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
-            let dc = BeginPaint(hwnd, &mut paint);
+            let window_dc = BeginPaint(hwnd, &mut paint);
+            // Compose the entire frame offscreen before presenting it. Reuse this
+            // DIB across mouse moves so rapid drags never expose partial drawing.
+            let dc = state.frame.dc;
             let _ = BitBlt(dc, 0, 0, state.original.width, state.original.height, Some(state.dimmed.dc), 0, 0, SRCCOPY);
             if let Some(region) = state.start.and_then(|a| selection(a, state.end, state.original.width, state.original.height)) {
                 let _ = BitBlt(dc, region.x, region.y, region.width, region.height, Some(state.original.dc), region.x, region.y, SRCCOPY);
@@ -138,6 +159,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             let y = (state.end.y + 24).clamp(16, (state.original.height - 40).max(16));
             let mut rect = RECT { left: x, top: y, right: x + 365, bottom: y + 28 };
             let _ = DrawTextW(dc, &mut hint, &mut rect, DT_SINGLELINE | DT_VCENTER);
+            let _ = BitBlt(window_dc, 0, 0, state.frame.width, state.frame.height, Some(dc), 0, 0, SRCCOPY);
             let _ = EndPaint(hwnd, &paint);
             return LRESULT(0);
         }
@@ -184,8 +206,9 @@ unsafe fn capture_inner() -> windows::core::Result<Option<Image>> {
     let dimmed = Dib::new(width, height)?;
     let dest = std::slice::from_raw_parts_mut(dimmed.bits, width as usize * height as usize * 4);
     for (dest, src) in dest.iter_mut().zip(original.pixels()) { *dest = (u16::from(*src) * 55 / 100) as u8; }
+    let frame = Dib::new(width, height)?;
     let mut cursor = POINT::default(); let _ = GetCursorPos(&mut cursor);
-    let mut state = Box::new(Overlay { original, dimmed, start: None, end: POINT { x: cursor.x - x, y: cursor.y - y }, selected: None, done: false });
+    let mut state = Box::new(Overlay { original, dimmed, frame, start: None, end: POINT { x: cursor.x - x, y: cursor.y - y }, selected: None, done: false });
     let class = w!("AITranslateScreenshot");
     let wc = WNDCLASSW { lpfnWndProc: Some(window_proc), lpszClassName: class,
         hCursor: LoadCursorW(None, IDC_CROSS)?, ..Default::default() };
@@ -218,6 +241,62 @@ unsafe fn capture_inner() -> windows::core::Result<Option<Image>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop; shows only synthetic probe windows"]
+    fn capture_hide_leaves_no_composited_window_pixels() {
+        unsafe extern "system" fn probe_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            DefWindowProcW(hwnd, message, w, l)
+        }
+        unsafe {
+            struct RestoreDpi(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
+            impl Drop for RestoreDpi {
+                fn drop(&mut self) { unsafe { SetThreadDpiAwarenessContext(self.0); } }
+            }
+            let _dpi = RestoreDpi(SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
+            struct ProbeWindow(HWND);
+            impl Drop for ProbeWindow {
+                fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.0); } }
+            }
+            let background_class = w!("AITranslateCaptureHideBackgroundTest");
+            let foreground_class = w!("AITranslateCaptureHideForegroundTest");
+            for (class, brush) in [(background_class, BLACK_BRUSH), (foreground_class, WHITE_BRUSH)] {
+                RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(probe_proc), lpszClassName: class,
+                    hbrBackground: HBRUSH(GetStockObject(brush).0), ..Default::default() });
+            }
+            let background = ProbeWindow(CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                background_class, w!("capture background probe"), WS_POPUP,
+                100, 100, 400, 300, None, None, None, None).unwrap());
+            let foreground = ProbeWindow(CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                foreground_class, w!("capture hide probe"), WS_OVERLAPPEDWINDOW,
+                180, 140, 220, 190, None, None, None, None).unwrap());
+            let _ = ShowWindow(background.0, SW_SHOWNOACTIVATE);
+            let _ = UpdateWindow(background.0);
+            for _ in 0..8 {
+                let _ = ShowWindow(foreground.0, SW_SHOWNOACTIVATE);
+                let _ = UpdateWindow(foreground.0);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                DwmFlush().unwrap();
+                let screen = GetDC(None);
+                let visible = GetPixel(screen, 280, 240);
+                ReleaseDC(None, screen);
+                assert_eq!(visible, COLORREF(0xffffff), "probe must be visible before hiding");
+
+                hide_without_transition(foreground.0, false, || {
+                    let _ = ShowWindow(foreground.0, SW_HIDE);
+                    Ok(())
+                }).unwrap();
+                // These points cover both the window body and its shadow, on our black background.
+                let screen = GetDC(None);
+                let pixels: Vec<_> = [130, 175, 210, 280, 395, 420].into_iter()
+                    .flat_map(|x| [130, 180, 240, 315, 340].map(|y| GetPixel(screen, x, y))).collect();
+                ReleaseDC(None, screen);
+                assert!(pixels.iter().all(|pixel| *pixel == COLORREF(0)), "residual window pixels: {pixels:?}");
+                assert!(!IsWindowVisible(foreground.0).as_bool());
+            }
+        }
+    }
+
     #[test]
     fn enlargement_interpolates_and_preserves_opaque_alpha() {
         let image = enlarge(&Image { width: 2, height: 1, pixels: vec![0, 0, 0, 255, 200, 200, 200, 255] });
@@ -236,7 +315,7 @@ mod tests {
             let class = w!("AITranslateScreenshotTest");
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window_proc), lpszClassName: class, ..Default::default() });
             let mut state = Box::new(Overlay { original: Dib::new(100, 80).unwrap(), dimmed: Dib::new(100, 80).unwrap(),
-                start: None, end: POINT::default(), selected: None, done: false });
+                frame: Dib::new(100, 80).unwrap(), start: None, end: POINT::default(), selected: None, done: false });
             let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("test"), WS_POPUP, 0, 0, 100, 80,
                 None, None, None, Some((&mut *state as *mut Overlay).cast())).unwrap();
             SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(0)), Some(LPARAM(10 | (20 << 16))));
@@ -247,6 +326,38 @@ mod tests {
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(27)), Some(LPARAM(0)));
             assert!(state.done);
             assert!(state.selected.is_none());
+            DestroyWindow(hwnd).unwrap();
+        }
+    }
+    #[test]
+    fn buffered_redraw_clears_old_selection_without_changing_capture_pixels() {
+        unsafe {
+            let class = w!("AITranslateScreenshotPaintTest");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window_proc), lpszClassName: class, ..Default::default() });
+            let mut state = Box::new(Overlay { original: Dib::new(640, 240).unwrap(), dimmed: Dib::new(640, 240).unwrap(),
+                frame: Dib::new(640, 240).unwrap(), start: Some(POINT { x: 10, y: 20 }),
+                end: POINT { x: 400, y: 140 }, selected: None, done: false });
+            PatBlt(state.original.dc, 0, 0, 640, 240, WHITENESS).unwrap();
+            PatBlt(state.dimmed.dc, 0, 0, 640, 240, BLACKNESS).unwrap();
+            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("paint test"), WS_POPUP, 0, 0, 640, 240,
+                None, None, None, Some((&mut *state as *mut Overlay).cast())).unwrap();
+            SendMessageW(hwnd, WM_PAINT, None, None);
+            assert_eq!(GetPixel(state.frame.dc, 200, 60), COLORREF(0xffffff));
+            assert_eq!(GetPixel(state.frame.dc, 500, 60), COLORREF(0));
+            for _ in 0..100 {
+                for end in [POINT { x: 90, y: 70 }, POINT { x: 400, y: 140 }] {
+                    state.end = end;
+                    SendMessageW(hwnd, WM_PAINT, None, None);
+                    assert_eq!(GetPixel(state.frame.dc, 80, 60), COLORREF(0xffffff));
+                    assert_eq!(GetPixel(state.frame.dc, 200, 60), COLORREF(if end.x == 90 { 0 } else { 0xffffff }));
+                }
+            }
+            state.start = None;
+            SendMessageW(hwnd, WM_PAINT, None, None);
+            assert_eq!(GetPixel(state.frame.dc, 80, 60), COLORREF(0));
+            assert_eq!(GetPixel(state.frame.dc, 10, 60), COLORREF(0));
+            assert_eq!(GetPixel(state.original.dc, 200, 60), COLORREF(0xffffff));
+            assert_eq!(GetPixel(state.dimmed.dc, 200, 60), COLORREF(0));
             DestroyWindow(hwnd).unwrap();
         }
     }

@@ -58,6 +58,7 @@ export function SettingsWindow() {
     translationDirection, setTranslationDirection,
     defaultOcrEngine, setDefaultOcrEngine,
     selectionShortcut,
+    screenshotShortcut,
     sourceFont, translationFont, setSourceFont, setTranslationFont, fontError,
     themeMode, accentColor, sourceFontSize, translationFontSize, proxyMode, proxyType, proxyHost, proxyPort,
     proxyUsername, proxyPassword, proxyBypass, proxyTestUrl, providerOrder,
@@ -1041,7 +1042,7 @@ export function SettingsWindow() {
       case "shortcuts":
         return <>
           <header className="preferences-section-heading"><h2>快捷键</h2></header>
-          <ShortcutSettings shortcut={selectionShortcut} />
+          <ShortcutSettings shortcut={selectionShortcut} screenshotShortcut={screenshotShortcut} />
         </>;
       case "proxy":
         return renderProxyPage();

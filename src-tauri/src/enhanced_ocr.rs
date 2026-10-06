@@ -1,4 +1,4 @@
-//! WeChat-first OCR routing and optional RapidOCR component installation.
+//! Configurable OCR routing and optional RapidOCR component installation.
 use std::{fs, io::{BufRead, BufReader, Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio},
     os::windows::process::CommandExt, sync::atomic::{AtomicBool, Ordering}, time::Duration};
 use base64::Engine;
@@ -140,7 +140,39 @@ fn unpack(bytes: &[u8], root: &Path) -> Result<(), String> {
         .creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
     if !output.status.success() || find_engine(&stage).is_none() { return Err("OCR 组件解压失败或文件不完整。".into()); }
     fs::remove_file(&archive).map_err(|e| e.to_string())?;
-    fs::rename(&stage, root).map_err(|e| format!("无法保存 OCR 组件：{e}"))?;
+    commit_install(&stage, root, |from, to| fs::rename(from, to))
+}
+
+fn commit_install(stage: &Path, root: &Path, mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
+    let parent = root.parent().ok_or("OCR 安装目录无效。")?.canonicalize().map_err(|e| e.to_string())?;
+    let root_path = parent.join(root.file_name().ok_or("OCR 安装目录无效。")?);
+    let stage_path = stage.canonicalize().map_err(|e| e.to_string())?;
+    if stage_path.parent() != Some(parent.as_path()) || stage_path == root_path {
+        return Err("OCR 安装目录无效。".into());
+    }
+    // The backup is a sibling of this unique staging directory, never a shared path.
+    let backup = parent.join(format!("{}-previous", stage.file_name().ok_or("OCR 安装目录无效。")?.to_string_lossy()));
+    if backup.try_exists().map_err(|e| e.to_string())? { return Err("OCR 组件备份目录已存在，请重新导入。".into()); }
+    let had_previous = root.try_exists().map_err(|e| e.to_string())?;
+    if had_previous { rename(root, &backup).map_err(|e| format!("无法备份旧 OCR 组件：{e}"))?; }
+    if let Err(error) = rename(stage, root) {
+        if had_previous {
+            rename(&backup, root).map_err(|rollback| format!("无法保存 OCR 组件：{error}；恢复失败：{rollback}；旧组件保留在 {}", backup.display()))?;
+        }
+        return Err(format!("无法保存 OCR 组件：{error}"));
+    }
+    if had_previous {
+        // Resolve and validate the exact target before recursively removing a backup.
+        let cleanup = || -> Result<(), String> {
+            let path = backup.canonicalize().map_err(|e| e.to_string())?;
+            if path.parent() != Some(parent.as_path()) || path == root_path || path == stage_path {
+                return Err("旧组件备份目录无效。".into());
+            }
+            if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) }.map_err(|e| e.to_string())
+        };
+        // Installation succeeded; a locked backup must not make the UI report failure.
+        if let Err(error) = cleanup() { eprintln!("OCR installed; backup retained at {}: {error}", backup.display()); }
+    }
     Ok(())
 }
 
@@ -246,6 +278,85 @@ fn parse_result(value: serde_json::Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct InstallFixture(PathBuf);
+    impl InstallFixture {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("ai-translate-install-test-{}-{}", std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn stage(&self) -> PathBuf {
+            let path = self.0.join("install-test");
+            fs::create_dir_all(path.join("models")).unwrap();
+            for file in FILES { fs::write(path.join(file), b"new component").unwrap(); }
+            path
+        }
+        fn root(&self) -> PathBuf { self.0.join(VERSION) }
+    }
+    impl Drop for InstallFixture {
+        fn drop(&mut self) {
+            if let (Ok(path), Ok(parent)) = (self.0.canonicalize(), std::env::temp_dir().canonicalize()) {
+                if path.parent() == Some(parent.as_path()) { let _ = fs::remove_dir_all(path); }
+            }
+        }
+    }
+
+    #[test]
+    fn installation_commits_a_new_engine_and_repairs_an_incomplete_directory() {
+        for existing in [false, true] {
+            let fixture = InstallFixture::new();
+            let root = fixture.root();
+            if existing {
+                fs::create_dir(&root).unwrap();
+                fs::write(root.join("old-component.txt"), b"incomplete").unwrap();
+            }
+            assert!(find_engine(&root).is_none());
+            let stage = fixture.stage();
+            commit_install(&stage, &root, |from, to| fs::rename(from, to)).unwrap();
+            assert!(find_engine(&root).is_some());
+            assert!(!root.join("old-component.txt").exists());
+            assert!(!stage.exists() && !fixture.0.join("install-test-previous").exists());
+        }
+    }
+
+    #[test]
+    fn failed_installation_restores_the_previous_directory_or_preserves_its_backup() {
+        for rollback_fails in [false, true] {
+            let fixture = InstallFixture::new();
+            let root = fixture.root();
+            fs::create_dir(&root).unwrap();
+            fs::write(root.join("old-component.txt"), b"old component").unwrap();
+            let stage = fixture.stage();
+            let mut calls = 0;
+            let error = commit_install(&stage, &root, |from, to| {
+                calls += 1;
+                if calls == 2 || (rollback_fails && calls == 3) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected rename failure"));
+                }
+                fs::rename(from, to)
+            }).unwrap_err();
+            assert!(error.contains("无法保存 OCR 组件"));
+            let retained = if rollback_fails { fixture.0.join("install-test-previous") } else { root };
+            assert_eq!(fs::read(retained.join("old-component.txt")).unwrap(), b"old component");
+            assert!(find_engine(&stage).is_some());
+            assert_eq!(error.contains("恢复失败"), rollback_fails);
+        }
+    }
+
+    #[test]
+    fn installation_does_not_overwrite_an_existing_backup() {
+        let fixture = InstallFixture::new();
+        let stage = fixture.stage();
+        let backup = fixture.0.join("install-test-previous");
+        fs::create_dir(&backup).unwrap();
+        fs::write(backup.join("retained.txt"), b"previous backup").unwrap();
+        let error = commit_install(&stage, &fixture.root(), |from, to| fs::rename(from, to)).unwrap_err();
+        assert!(error.contains("备份目录已存在"));
+        assert_eq!(fs::read(backup.join("retained.txt")).unwrap(), b"previous backup");
+        assert!(!fixture.root().exists());
+    }
     #[test]
     fn honors_each_default_and_runs_fallback_only_when_needed() {
         use std::cell::RefCell;

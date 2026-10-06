@@ -288,6 +288,8 @@ struct UserPreferences {
     translation_font: Option<String>,
     #[serde(default = "shortcuts::default_shortcut", deserialize_with = "shortcuts::deserialize_shortcut")]
     selection_shortcut: String,
+    #[serde(default = "shortcuts::default_screenshot_shortcut", deserialize_with = "shortcuts::deserialize_screenshot_shortcut")]
+    screenshot_shortcut: String,
     #[serde(default)]
     proxy_mode: ProxyMode,
     #[serde(default)]
@@ -328,6 +330,7 @@ impl Default for UserPreferences {
             source_font: None,
             translation_font: None,
             selection_shortcut: shortcuts::default_shortcut(),
+            screenshot_shortcut: shortcuts::default_screenshot_shortcut(),
             proxy_mode: ProxyMode::Disabled,
             proxy_url: String::new(),
             proxy_type: ProxyType::Http,
@@ -1565,22 +1568,12 @@ async fn delete_custom_provider(app: AppHandle, provider: String) -> Result<Vec<
         let _guard = update_lock.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut custom = custom_provider_ids()?;
         custom.retain(|id| id != &provider);
-        match provider_keyring_entry(&provider)?.delete_credential() {
-            Ok(()) | Err(KeyringError::NoEntry) => {}
-            Err(error) => return Err(format!("无法删除自定义供应商配置：{error}")),
-        }
         let mut providers = enabled_providers_sync();
         providers.retain(|item| item != &provider);
         let providers = apply_provider_order(providers, &provider_order);
-        save_enabled_providers_sync(&providers)?;
-        save_custom_provider_ids(&custom)?;
         let reset_active_provider = active_provider_sync() == provider;
-        if reset_active_provider {
-            account_entry(ACTIVE_PROVIDER_ACCOUNT)?
-                .set_password("deepseek")
-                .map_err(|error| format!("无法重置当前翻译模型：{error}"))?;
-        }
-        Ok((providers, reset_active_provider))
+        custom_providers::persist_deletion(&provider, &providers, &custom, reset_active_provider)?;
+        Ok::<_, String>((providers, reset_active_provider))
     })
     .await
     .map_err(|error| format!("删除自定义供应商任务失败：{error}"))??;
@@ -1738,7 +1731,12 @@ async fn set_user_preference(
         let update_lock = update_app.state::<PreferencesUpdateLock>();
         let _guard = update_lock.0.lock().unwrap_or_else(|error| error.into_inner());
         let mut updated = current_preferences(&update_app);
-        let old_shortcut = updated.selection_shortcut.clone();
+        let shortcut_action = match preference.as_str() {
+            "selectionShortcut" => Some(shortcuts::Action::Selection),
+            "screenshotShortcut" => Some(shortcuts::Action::Screenshot),
+            _ => None,
+        };
+        let old_shortcut = if preference == "screenshotShortcut" { updated.screenshot_shortcut.clone() } else { updated.selection_shortcut.clone() };
         match preference.as_str() {
             "defaultOcrEngine" => {
                 updated.default_ocr_engine = serde_json::from_value(value)
@@ -1749,10 +1747,14 @@ async fn set_user_preference(
                     .map_err(|_| "翻译方向必须是智能中英互译、中文或英文。")?;
             }
             "toggleAutoSelection" => updated.auto_selection = !updated.auto_selection,
-            "selectionShortcut" => {
+            "selectionShortcut" | "screenshotShortcut" => {
                 let value = value.as_str().ok_or("快捷键格式错误。")?;
-                updated.selection_shortcut = shortcuts::parse(value)?.name;
-                update_app.try_state::<shortcuts::Shortcuts>().ok_or("快捷键服务不可用，请重启软件。")?.set(&updated.selection_shortcut)?;
+                let shortcut = shortcuts::parse(value)?.name;
+                let other = if preference == "screenshotShortcut" { &updated.selection_shortcut } else { &updated.screenshot_shortcut };
+                if &shortcut == other { return Err("截图翻译与划词翻译不能使用相同的快捷键。".into()); }
+                update_app.try_state::<shortcuts::Shortcuts>().ok_or("快捷键服务不可用，请重启软件。")?
+                    .set(shortcut_action.ok_or("快捷键类型无效。")?, &shortcut)?;
+                if preference == "screenshotShortcut" { updated.screenshot_shortcut = shortcut; } else { updated.selection_shortcut = shortcut; }
             }
             "autoSelection" => {
                 updated.auto_selection = value.as_bool()
@@ -1897,8 +1899,8 @@ async fn set_user_preference(
         }
         updated.preference_version = USER_PREFERENCES_VERSION;
         if let Err(error) = save_preferences_sync(&updated) {
-            if preference == "selectionShortcut" {
-                if let Err(restore_error) = update_app.state::<shortcuts::Shortcuts>().set(&old_shortcut) {
+            if let Some(action) = shortcut_action {
+                if let Err(restore_error) = update_app.state::<shortcuts::Shortcuts>().set(action, &old_shortcut) {
                     eprintln!("Shortcut rollback failed: {restore_error}");
                 }
             }
@@ -2280,14 +2282,23 @@ async fn screenshot_translate(app: AppHandle) -> Result<(), String> {
     for label in ["main", "settings", "add-provider"] {
         if let Some(window) = app.get_webview_window(label) {
             if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
-                window.hide().map_err(|e| e.to_string())?;
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                let capture_window = window.clone();
+                // Tauri hide() otherwise only queues work on the UI thread. Wait
+                // for the actual hide and DWM presentation before freezing pixels.
+                window.run_on_main_thread(move || {
+                    let result = capture_window.hwnd().map_err(|error| error.to_string())
+                        // add-provider already disables transitions in native_frame.
+                        .and_then(|hwnd| screenshot::hide_without_transition(hwnd, capture_window.label() == "add-provider",
+                            || capture_window.hide().map_err(|error| error.to_string())));
+                    let _ = sender.send(result);
+                }).map_err(|error| error.to_string())?;
                 hidden.0.push(window);
+                receiver.await.map_err(|error| error.to_string())??;
             }
         }
     }
     let _ = app.emit("screenshot-status", "selecting");
-    // Let the compositor finish removing our own windows before freezing the desktop.
-    tokio::time::sleep(Duration::from_millis(120)).await;
     let captured = tauri::async_runtime::spawn_blocking(screenshot::capture).await.map_err(|e| e.to_string())?;
     let image = match captured {
         Ok(Some(image)) => image,
@@ -2339,7 +2350,7 @@ fn trigger_selection_shortcut(app: AppHandle, shortcut: String) {
     unsafe { GetWindowThreadProcessId(foreground, Some(&mut process)); }
     if foreground.is_invalid() { return; }
     if process == unsafe { GetCurrentProcessId() } {
-        let _ = app.emit_to("settings", "selection-shortcut-recorded", shortcut);
+        let _ = app.emit_to("settings", "shortcut-recorded", shortcut);
         return;
     }
     if BUSY.swap(true, Ordering::AcqRel) { return; }
@@ -2587,8 +2598,8 @@ pub fn run() {
                 )?;
             }
             initialize_tray_icon(app)?;
-            let initial_shortcut = current_preferences(app.handle()).selection_shortcut;
-            match shortcuts::Shortcuts::start(app.handle().clone(), &initial_shortcut) {
+            let initial = current_preferences(app.handle());
+            match shortcuts::Shortcuts::start(app.handle().clone(), &initial.selection_shortcut, &initial.screenshot_shortcut) {
                 Ok(service) => { app.manage(service); }
                 Err(error) => eprintln!("Shortcut initialization failed: {error}"),
             }
@@ -2602,6 +2613,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             system_fonts::get_system_fonts,
             shortcuts::get_shortcut_error,
+            shortcuts::set_shortcut_recording,
             system_fonts::resolve_system_font,
             autostart::get_autostart,
             autostart::set_autostart,
