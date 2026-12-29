@@ -29,17 +29,34 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https://api.deepseek.com http://localhost:1420 ws://localhost:1420; img-src 'self' asset: http://asset.localhost; style-src 'self' 'unsafe-inline';"
+      "csp": "default-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline';"
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "wly-wf",
+    "homepage": "https://github.com/wly-wf/ai_translate",
+    "copyright": "Copyright (c) wly-wf",
+    "shortDescription": "Windows desktop AI translation app",
+    "category": "Utility",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    }
   }
 }

@@ -3,7 +3,7 @@ use crate::{account_entry, provider_keyring_entry, KeyringError};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const ACCOUNT: &str = "custom-provider-ids";
+pub(crate) const ACCOUNT: &str = "custom-provider-ids";
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn is_custom_provider(id: &str) -> bool {

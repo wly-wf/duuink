@@ -1,8 +1,119 @@
 use super::*;
-use crate::{
-    selection_state::{SelectionController, StateChange},
-    windows_selection::CapturedSelection,
+use crate::selection::{
+    state::{SelectionController, StateChange},
+    windows::CapturedSelection,
 };
+
+#[test]
+#[ignore = "Native WebView lifecycle check; briefly shows test windows on a Windows desktop"]
+fn resident_windows_survive_native_close_and_tray_activation_recovers_a_destroyed_main() {
+    use tauri::Listener;
+    use std::sync::atomic::AtomicUsize;
+    let open_events = Arc::new(AtomicUsize::new(0));
+    let events = open_events.clone();
+    let error_order = Arc::new(Mutex::new(Vec::new()));
+    let observed_error_order = error_order.clone();
+    let app = tauri::Builder::default().any_thread()
+        .manage(Mutex::new(UserPreferences::default()))
+        .manage(Mutex::<TranslationWindowState>::default())
+        .on_window_event(handle_resident_window_event)
+        .setup(move |app| {
+            let events = events.clone();
+            app.listen("quick-translate:open", move |_| { events.fetch_add(1, Ordering::SeqCst); });
+            let order = observed_error_order.clone();
+            app.listen("translation-window:open", move |_| { order.lock().unwrap().push("open"); });
+            let order = observed_error_order.clone();
+            app.listen("translation-error", move |_| { order.lock().unwrap().push("error"); });
+            let float = WebviewWindowBuilder::new(app, "selection-float", WebviewUrl::App("index.html".into()))
+                .inner_size(FLOAT_SIZE as f64, FLOAT_SIZE as f64)
+                .decorations(false).shadow(false).transparent(true)
+                .focused(false).focusable(false).visible(false).build()?;
+            shape_float_window_as_round_rect(float.hwnd()?, float.scale_factor()?)?;
+            Ok(())
+        })
+        .build(tauri::generate_context!()).unwrap();
+    let (finished, completion) = std::sync::mpsc::channel();
+    let exit_code = app.run_return(move |app, event| {
+        if !matches!(event, tauri::RunEvent::Ready) { return; }
+        let app = app.clone();
+        let finished = finished.clone();
+        thread::spawn(move || {
+            fn step(app: &AppHandle, action: impl FnOnce(&AppHandle) -> Result<(), String> + Send + 'static) -> Result<(), String> {
+                thread::sleep(Duration::from_millis(150));
+                let (send, receive) = std::sync::mpsc::channel();
+                let callback_app = app.clone();
+                app.run_on_main_thread(move || { let _ = send.send(action(&callback_app)); }).map_err(|e| e.to_string())?;
+                receive.recv_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?
+            }
+            let result = (|| -> Result<(), String> {
+                step(&app, |app| {
+                    show_translation_window(app, true);
+                    show_float(app, Anchor { x: 200, y: 200 }, 1)
+                })?;
+                step(&app, |app| {
+                    let main = ensure_translation_window(app)?;
+                    if !main.is_visible().map_err(|e| e.to_string())? { return Err("Tray activation did not show main".into()); }
+                    if app.state::<Mutex<TranslationWindowState>>().lock().unwrap().pending_open != Some(true) {
+                        return Err("Quick translation request was lost before frontend readiness".into());
+                    }
+                    translation_window_ready(app.clone(), main.clone())?;
+                    main.close().map_err(|e| e.to_string())?;
+                    app.get_webview_window("selection-float").ok_or("Missing float")?.close().map_err(|e| e.to_string())
+                })?;
+                step(&app, |app| {
+                    for label in ["main", "selection-float"] {
+                        let window = app.get_webview_window(label).ok_or_else(|| format!("Native close destroyed {label}"))?;
+                        if window.is_visible().map_err(|e| e.to_string())? { return Err(format!("Native close did not hide {label}")); }
+                    }
+                    show_translation_window(app, true);
+                    Ok(())
+                })?;
+                step(&app, |app| {
+                    let main = app.get_webview_window("main").ok_or("Main was not reopened")?;
+                    if !main.is_visible().map_err(|e| e.to_string())? { return Err("Reopened main is hidden".into()); }
+                    main.destroy().map_err(|e| e.to_string())
+                })?;
+                step(&app, |app| {
+                    if app.get_webview_window("main").is_some() { return Err("Test main was not destroyed".into()); }
+                    show_translation_window(app, true);
+                    Ok(())
+                })?;
+                step(&app, |app| {
+                    let main = app.get_webview_window("main").ok_or("Tray activation did not recreate main")?;
+                    if !main.is_visible().map_err(|e| e.to_string())? { return Err("Recreated main is hidden".into()); }
+                    let state = app.state::<Mutex<TranslationWindowState>>();
+                    let state = state.lock().unwrap();
+                    if state.ready || state.pending_open != Some(true) { return Err("Recreated WebView did not queue its initial mode".into()); }
+                    drop(state);
+                    translation_window_ready(app.clone(), main.clone())?;
+                    main.destroy().map_err(|e| e.to_string())
+                })?;
+                step(&app, |app| {
+                    report_translation_error(app, 1, "test provider setup notice");
+                    Ok(())
+                })?;
+                step(&app, |app| {
+                    let state = app.state::<Mutex<TranslationWindowState>>();
+                    let state = state.lock().unwrap();
+                    if state.ready || state.pending_open != Some(false)
+                        || state.pending_error.as_ref().map(|(event, error)| (*event, error.message.as_str()))
+                            != Some(("translation-error", "test provider setup notice")) {
+                        return Err("Error notice was lost before frontend readiness".into());
+                    }
+                    drop(state);
+                    translation_window_ready(app.clone(), ensure_translation_window(app)?)
+                })
+            })();
+            let code = if result.is_ok() { 0 } else { 1 };
+            let _ = finished.send(result);
+            app.exit(code);
+        });
+    });
+    assert_eq!(completion.recv_timeout(Duration::from_secs(2)).unwrap(), Ok(()));
+    assert_eq!(exit_code, 0);
+    assert_eq!(open_events.load(Ordering::SeqCst), 3);
+    assert_eq!(*error_order.lock().unwrap(), vec!["open", "error"]);
+}
 
 #[test]
 fn translation_direction_migrates_and_persists_without_altering_other_preferences() {
@@ -49,6 +160,23 @@ fn screenshot_shortcut_migrates_and_persists_independently() {
     assert_eq!(serde_json::to_value(preferences).unwrap()["screenshotShortcut"], "Ctrl+Shift+S");
     value["screenshotShortcut"] = serde_json::json!("invalid");
     assert_eq!(serde_json::from_value::<UserPreferences>(value).unwrap().screenshot_shortcut, "Alt+O");
+}
+
+#[test]
+fn quick_translate_shortcut_migrates_and_persists_independently() {
+    let mut value = serde_json::json!({"autoSelection": false, "keepOnTop": true, "selectionShortcut": "Ctrl+T", "screenshotShortcut": "Ctrl+O"});
+    let legacy: UserPreferences = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(legacy.quick_translate_shortcut, "Alt+Q");
+    assert_eq!(UserPreferences::default().quick_translate_shortcut, "Alt+Q");
+    value["quickTranslateShortcut"] = serde_json::json!("Shift+Ctrl+Q");
+    let preferences: UserPreferences = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(preferences.quick_translate_shortcut, "Ctrl+Shift+Q");
+    assert_eq!(preferences.selection_shortcut, "Ctrl+T");
+    assert_eq!(preferences.screenshot_shortcut, "Ctrl+O");
+    assert!(!preferences.auto_selection && preferences.keep_on_top);
+    assert_eq!(serde_json::to_value(preferences).unwrap()["quickTranslateShortcut"], "Ctrl+Shift+Q");
+    value["quickTranslateShortcut"] = serde_json::json!("invalid");
+    assert_eq!(serde_json::from_value::<UserPreferences>(value).unwrap().quick_translate_shortcut, "Alt+Q");
 }
 
 fn visible_controller(text: &str) -> SelectionController {
@@ -317,7 +445,7 @@ fn openai_compatible_model_ids_keep_only_text_generation_models() {
     });
 
     assert_eq!(
-        parse_model_ids("qwen", &payload).unwrap(),
+        parse_model_ids(&payload).unwrap(),
         vec!["qwen-plus", "qwen-vl-max"]
     );
 }
@@ -395,13 +523,13 @@ fn azure_endpoints_use_api_key_auth_and_preserve_api_version() {
 fn model_lists_accept_common_compatible_shapes() {
     let named = serde_json::json!({ "models": [{ "name": "llama3.2" }] });
     assert_eq!(
-        parse_model_ids("openai", &named).unwrap(),
+        parse_model_ids(&named).unwrap(),
         vec!["llama3.2"]
     );
 
     let strings = serde_json::json!(["model-b", "model-a"]);
     assert_eq!(
-        parse_model_ids("openai", &strings).unwrap(),
+        parse_model_ids(&strings).unwrap(),
         vec!["model-a", "model-b"]
     );
 }
@@ -717,4 +845,37 @@ fn retired_imported_font_preferences_fall_back_without_resetting_other_fields() 
     assert_eq!(restored.translation_font.as_deref(), Some("system-0123456789abcdef"));
     assert_eq!(restored.source_font_size, 18);
     assert!(restored.keep_on_top);
+}
+
+#[test]
+fn credential_cleanup_targets_all_known_and_custom_accounts() {
+    let custom_id = "custom-0123456789abcdef0123456789abcdef".to_string();
+    let accounts = all_credential_accounts(&[
+        "openai".into(),
+        custom_id.clone(),
+        custom_id.clone(),
+        "invalid-id".into(),
+    ]);
+    for expected in [
+        "provider-config:deepseek",
+        "provider-config:xiaomi",
+        "provider-config:qwen",
+        "provider-config:zhipu",
+        "provider-config:moonshot",
+        "provider-config:openai",
+        "provider-config:custom-0123456789abcdef0123456789abcdef",
+        KEYRING_ACCOUNT,
+        PREFERENCES_ACCOUNT,
+        ACTIVE_PROVIDER_ACCOUNT,
+        ENABLED_PROVIDERS_ACCOUNT,
+        custom_providers::ACCOUNT,
+        wechat_ocr::PATH_ACCOUNT,
+    ] {
+        assert_eq!(
+            accounts.iter().filter(|account| account.as_str() == expected).count(),
+            1,
+            "expected unique cleanup target {expected}"
+        );
+    }
+    assert!(!accounts.iter().any(|account| account.contains("invalid-id")));
 }

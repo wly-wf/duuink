@@ -13,10 +13,8 @@ edition = "2021"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "translator_lib"
-# Desktop Tauri links this crate directly into the executable. Avoiding cdylib
-# also bypasses a MinGW ld export-ordinal limitation; restore it when adding a
-# mobile target that requires a dynamic library.
-crate-type = ["staticlib", "rlib"]
+# Desktop Tauri links this crate directly into the executable.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

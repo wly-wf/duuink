@@ -1,11 +1,11 @@
 import React, { useEffect } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import "./App.css";
-import "./dark-theme.css";
+import "./styles/App.css";
+import "./styles/dark-theme.css";
 
-const MainWindow = React.lazy(() => import("./MainWindow").then(({ MainWindow }) => ({ default: MainWindow })));
-const SettingsWindow = React.lazy(() => import("./SettingsWindow").then(({ SettingsWindow }) => ({ default: SettingsWindow })));
-const AddProviderWindow = React.lazy(() => import("./AddProviderWindow").then(({ AddProviderWindow }) => ({ default: AddProviderWindow })));
+const MainWindow = React.lazy(() => import("./windows/MainWindow").then(({ MainWindow }) => ({ default: MainWindow })));
+const SettingsWindow = React.lazy(() => import("./windows/SettingsWindow").then(({ SettingsWindow }) => ({ default: SettingsWindow })));
+const AddProviderWindow = React.lazy(() => import("./windows/AddProviderWindow").then(({ AddProviderWindow }) => ({ default: AddProviderWindow })));
 
 export function WindowApp() {
   useEffect(() => {

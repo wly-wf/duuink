@@ -1,35 +1,32 @@
-mod system_fonts;
-mod shortcuts;
-mod screenshot;
-mod enhanced_ocr;
-pub mod wechat_ocr;
-mod selection_state;
-mod autostart;
-mod translation_quality;
-mod translation_runtime;
-mod single_instance;
-mod translation_api;
-mod translation_direction;
-use translation_direction::{TargetLanguage, TranslationDirection};
-use translation_api::*;
-#[cfg(test)]
-mod translation_live_tests;
-mod native_frame;
-mod network;
-mod api_response;
 mod custom_providers;
-use custom_providers::{is_custom_provider, custom_provider_ids, save_custom_provider_ids, new_custom_provider_id};
-mod window_layout;
-use window_layout::fit_settings_window;
-use network::build_http_client;
-pub mod mouse_hook;
-pub mod windows_selection;
+mod desktop;
+pub mod ocr;
+pub mod selection;
+mod translation;
 
-use native_frame::{
-    configure_standard_window_frame, standard_window_background, window_uses_dark_theme,
+use custom_providers::{
+    custom_provider_ids, is_custom_provider, new_custom_provider_id, save_custom_provider_ids,
 };
-use selection_state::{Anchor, SelectionController, StateChange};
-use windows_selection::{capture_selection, CaptureOutcome};
+use desktop::{
+    autostart,
+    native_frame::{
+        configure_standard_window_frame, standard_window_background, window_uses_dark_theme,
+    },
+    shortcuts, single_instance, system_fonts,
+    window_layout::fit_settings_window,
+};
+use ocr::{enhanced as enhanced_ocr, screenshot, wechat as wechat_ocr};
+use selection::{
+    mouse_hook,
+    state::{self as selection_state, Anchor, SelectionController, StateChange},
+    windows::{self as windows_selection, capture_selection, CaptureOutcome},
+};
+use translation::{
+    api::*,
+    direction::{TargetLanguage, TranslationDirection},
+    network::build_http_client,
+    runtime as translation_runtime,
+};
 use keyring::{Entry, Error as KeyringError};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -56,6 +53,9 @@ const PREFERENCES_ACCOUNT: &str = "user-preferences";
 const ACTIVE_PROVIDER_ACCOUNT: &str = "active-provider";
 const ENABLED_PROVIDERS_ACCOUNT: &str = "enabled-providers";
 const PROVIDER_KEYRING_PREFIX: &str = "provider-config:";
+const BUILT_IN_PROVIDERS: [&str; 5] = ["deepseek", "xiaomi", "qwen", "zhipu", "moonshot"];
+const CLEANUP_CREDENTIALS_ARG: &str = "--cleanup-credentials";
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com";
 const DEEPSEEK_MODEL: &str = "deepseek-v4-flash";
 const THINKING_DISABLED: &str = "disabled";
@@ -71,6 +71,11 @@ const TRANSLATION_WINDOW_HEIGHT: f64 = 660.0;
 pub(crate) const FLOAT_CORNER_RADIUS: i32 = 10;
 
 static NEXT_TRANSLATION_REQUEST_ID: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn wide_null(value: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    value.as_ref().encode_wide().chain(Some(0)).collect()
+}
 
 fn physical_float_metric(logical_pixels: i32, scale_factor: f64) -> i32 {
     (f64::from(logical_pixels) * scale_factor).round().max(1.0) as i32
@@ -204,6 +209,13 @@ struct PreferencesUpdateLock(Mutex<()>);
 struct PreferencesLoadFailure(bool);
 
 #[derive(Default)]
+struct TranslationWindowState {
+    ready: bool,
+    pending_open: Option<bool>,
+    pending_error: Option<(&'static str, TranslationError)>,
+}
+
+#[derive(Default)]
 struct AddProviderWindowState {
     ready: bool,
     requested: bool,
@@ -290,6 +302,8 @@ struct UserPreferences {
     selection_shortcut: String,
     #[serde(default = "shortcuts::default_screenshot_shortcut", deserialize_with = "shortcuts::deserialize_screenshot_shortcut")]
     screenshot_shortcut: String,
+    #[serde(default = "shortcuts::default_quick_translate_shortcut", deserialize_with = "shortcuts::deserialize_quick_translate_shortcut")]
+    quick_translate_shortcut: String,
     #[serde(default)]
     proxy_mode: ProxyMode,
     #[serde(default)]
@@ -331,6 +345,7 @@ impl Default for UserPreferences {
             translation_font: None,
             selection_shortcut: shortcuts::default_shortcut(),
             screenshot_shortcut: shortcuts::default_screenshot_shortcut(),
+            quick_translate_shortcut: shortcuts::default_quick_translate_shortcut(),
             proxy_mode: ProxyMode::Disabled,
             proxy_url: String::new(),
             proxy_type: ProxyType::Http,
@@ -567,30 +582,18 @@ fn is_latest_generation(app: &AppHandle, generation: u64) -> bool {
 }
 
 fn point_hits_app_window(app: &AppHandle, point: windows::Win32::Foundation::POINT) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+    use windows::Win32::UI::WindowsAndMessaging::WindowFromPoint;
 
     let hit_window = unsafe { WindowFromPoint(point) };
     if hit_window.is_invalid() {
         return false;
     }
-    let hit_root = unsafe { GetAncestor(hit_window, GA_ROOT) };
-    let hit_root = if hit_root.is_invalid() {
-        hit_window
-    } else {
-        hit_root
-    };
+    let hit_root = mouse_hook::root_window(hit_window);
 
     app.webview_windows().values().any(|window| {
-        let Ok(app_window) = window.hwnd() else {
-            return false;
-        };
-        let app_root = unsafe { GetAncestor(app_window, GA_ROOT) };
-        let app_root = if app_root.is_invalid() {
-            app_window
-        } else {
-            app_root
-        };
-        app_root == hit_root
+        window
+            .hwnd()
+            .is_ok_and(|app_window| mouse_hook::root_window(app_window) == hit_root)
     })
 }
 
@@ -678,7 +681,7 @@ fn monitor_for_anchor(window: &WebviewWindow, anchor: &Anchor) -> Result<tauri::
         .ok_or_else(|| "No monitor is available for the selection float.".to_string())
 }
 
-pub fn show_float(app: &AppHandle, anchor: Anchor, generation: u64) -> Result<(), String> {
+fn show_float(app: &AppHandle, anchor: Anchor, generation: u64) -> Result<(), String> {
     let window = app.get_webview_window("selection-float")
         .ok_or_else(|| "Selection float window is unavailable.".to_string())?;
     let monitor = monitor_for_anchor(&window, &anchor)?;
@@ -711,61 +714,125 @@ pub fn show_float(app: &AppHandle, anchor: Anchor, generation: u64) -> Result<()
         .map_err(|error| error.to_string())
 }
 
-pub fn hide_float(app: &AppHandle) -> Result<(), String> {
+fn hide_float(app: &AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("selection-float")
         .ok_or_else(|| "Selection float window is unavailable.".to_string())?;
     window.hide().map_err(|error| error.to_string())?;
     window.emit("selection-float:hide", ()).map_err(|error| error.to_string())
 }
 
+fn ensure_translation_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    if let Some(window) = app.get_webview_window("main") {
+        return Ok(window);
+    }
+    let config = app.config().app.windows.iter().find(|config| config.label == "main")
+        .ok_or("Main translation window configuration is unavailable.")?;
+    *app.state::<Mutex<TranslationWindowState>>().lock().unwrap_or_else(|e| e.into_inner()) =
+        TranslationWindowState::default();
+    WebviewWindowBuilder::from_config(app, config)
+        .map_err(|error| error.to_string())?
+        .build().map_err(|error| error.to_string())
+}
+
+fn emit_translation_window_open(window: &WebviewWindow, open_quick_translate: bool) -> Result<(), String> {
+    let event_name = if open_quick_translate { "quick-translate:open" } else { "translation-window:open" };
+    window.emit(event_name, ()).map_err(|error| error.to_string())
+}
+
 fn show_translation_window(app: &AppHandle, open_quick_translate: bool) {
-    match app.get_webview_window("main") {
-        Some(window) => {
-            if let Err(lock_error) = lock_translation_window(&window) {
-                eprintln!("Translation window size lock failed: {lock_error}");
-            }
-            let preferences = current_preferences(app);
-            let appearance = current_window_appearance(app);
-            if let Err(frame_error) = configure_standard_window_frame(
-                &window,
-                appearance.dark,
-                appearance.follow_system,
-            ) {
-                eprintln!("Translation window frame refresh failed: {frame_error}");
-            }
-            if let Err(top_error) = window.set_always_on_top(preferences.keep_on_top) {
-                eprintln!("Translation window topmost state update failed: {top_error}");
-            }
-            if let Err(unminimize_error) = window.unminimize() {
-                eprintln!("Translation window restore failed: {unminimize_error}");
-            }
-            if let Err(show_error) = window.show() {
-                eprintln!("Translation window show failed: {show_error}");
-            }
-            if let Err(focus_error) = window.set_focus() {
-                eprintln!("Translation window focus failed: {focus_error}");
-            }
-            let event_name = if open_quick_translate {
-                "quick-translate:open"
-            } else {
-                "translation-window:open"
-            };
-            if let Err(event_error) = window.emit(event_name, ()) {
-                eprintln!("Translation window open event failed: {event_error}");
+    // Hotkeys call from their worker thread; rebuilding a Windows WebView must
+    // run on the event-loop thread, just like tray activation.
+    let callback_app = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        if let Err(error) = activate_translation_window(&callback_app, open_quick_translate) {
+            eprintln!("Translation window activation failed: {error}");
+        }
+    }) {
+        eprintln!("Could not dispatch translation window activation: {error}");
+    }
+}
+
+fn activate_translation_window(app: &AppHandle, open_quick_translate: bool) -> Result<(), String> {
+    let window = ensure_translation_window(app)?;
+    lock_translation_window(&window)?;
+    let preferences = current_preferences(app);
+    let appearance = current_window_appearance(app);
+    configure_standard_window_frame(&window, appearance.dark, appearance.follow_system)?;
+    window.set_always_on_top(preferences.keep_on_top).map_err(|error| error.to_string())?;
+    window.unminimize().map_err(|error| error.to_string())?;
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    let ready = {
+        let state = app.state::<Mutex<TranslationWindowState>>();
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        state.pending_error = None;
+        state.pending_open = if state.ready { None } else { Some(open_quick_translate) };
+        state.ready
+    };
+    if ready {
+        emit_translation_window_open(&window, open_quick_translate)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn translation_window_ready(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" { return Err("Only the translation window can report readiness.".into()); }
+    let (pending_open, pending_error) = {
+        let state = app.state::<Mutex<TranslationWindowState>>();
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        state.ready = true;
+        (state.pending_open.take(), state.pending_error.take())
+    };
+    if let Some(open_quick_translate) = pending_open {
+        emit_translation_window_open(&window, open_quick_translate)?;
+    }
+    if let Some((event, error)) = pending_error {
+        app.emit(event, error).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn handle_resident_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if matches!(window.label(), "main" | "selection-float") {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            // These windows back the tray and mouse hook throughout the session.
+            // Alt+F4 and native close requests should only dismiss their surface.
+            api.prevent_close();
+            if let Err(error) = window.hide() {
+                eprintln!("Could not hide resident window {}: {error}", window.label());
             }
         }
-        None => eprintln!("Translation error window is unavailable."),
     }
 }
 
 fn report_translation_error(app: &AppHandle, request_id: u64, error: &str) {
-    show_translation_window(app, false);
+    report_window_error(app, "translation-error", request_id, error);
+}
+
+fn report_window_error(app: &AppHandle, event: &'static str, request_id: u64, error: &str) {
     let payload = TranslationError {
         request_id,
         message: error.to_string(),
     };
-    if let Err(emit_error) = app.emit("translation-error", payload) {
-        eprintln!("Translation error event emission failed: {emit_error}");
+    let callback_app = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        if let Err(error) = activate_translation_window(&callback_app, false) {
+            eprintln!("Translation error window activation failed: {error}");
+        }
+        let ready = {
+            let state = callback_app.state::<Mutex<TranslationWindowState>>();
+            let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.ready { state.pending_error = Some((event, payload.clone())); }
+            state.ready
+        };
+        if ready {
+            if let Err(error) = callback_app.emit(event, payload) {
+                eprintln!("Translation error event emission failed: {error}");
+            }
+        }
+    }) {
+        eprintln!("Could not dispatch translation error: {error}");
     }
 }
 
@@ -947,10 +1014,55 @@ fn next_translation_request_id() -> u64 {
 }
 
 fn supported_provider(provider: &str) -> bool {
-    matches!(
-        provider,
-        "deepseek" | "xiaomi" | "qwen" | "zhipu" | "moonshot"
-    ) || is_custom_provider(provider)
+    BUILT_IN_PROVIDERS.contains(&provider) || is_custom_provider(provider)
+}
+
+fn all_credential_accounts(custom_ids: &[String]) -> Vec<String> {
+    let mut accounts = Vec::with_capacity(BUILT_IN_PROVIDERS.len() + custom_ids.len() + 7);
+    for provider in BUILT_IN_PROVIDERS {
+        accounts.push(format!("{PROVIDER_KEYRING_PREFIX}{provider}"));
+    }
+    accounts.push(format!("{PROVIDER_KEYRING_PREFIX}openai"));
+    for id in custom_ids {
+        if is_custom_provider(id) && id != "openai" {
+            let account = format!("{PROVIDER_KEYRING_PREFIX}{id}");
+            if !accounts.contains(&account) {
+                accounts.push(account);
+            }
+        }
+    }
+    accounts.extend(
+        [
+            KEYRING_ACCOUNT,
+            PREFERENCES_ACCOUNT,
+            ACTIVE_PROVIDER_ACCOUNT,
+            ENABLED_PROVIDERS_ACCOUNT,
+            custom_providers::ACCOUNT,
+            wechat_ocr::PATH_ACCOUNT,
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    );
+    accounts
+}
+
+pub fn cleanup_credentials_if_requested() -> bool {
+    let mut args = std::env::args();
+    let _ = args.next();
+    if args.next().as_deref() != Some(CLEANUP_CREDENTIALS_ARG) || args.next().is_some() {
+        return false;
+    }
+    let custom_ids = custom_provider_ids().unwrap_or_default();
+    for account in all_credential_accounts(&custom_ids) {
+        if let Ok(entry) = account_entry(&account) {
+            if let Err(error) = entry.delete_credential() {
+                if !matches!(error, KeyringError::NoEntry) {
+                    eprintln!("Could not remove credential {account}: {error}");
+                }
+            }
+        }
+    }
+    true
 }
 
 fn provider_keyring_entry(provider: &str) -> Result<Entry, String> {
@@ -1174,7 +1286,7 @@ async fn translate_and_display(
 ) -> Result<TranslationBatch, String> {
     let source = text.trim().to_string();
     if source.is_empty() { return Err("没有可翻译的文本。".to_string()); }
-    if source.chars().count() > 12_000 {
+    if source.chars().count() > selection_state::MAX_SELECTION_CHARACTERS {
         return Err("单次翻译最多支持 12,000 个字符。".to_string());
     }
     let request_preferences = current_preferences(&app);
@@ -1435,25 +1547,24 @@ async fn save_provider_config(
 ) -> Result<(), String> {
     let saved_provider = provider.clone();
     let update_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let enabled_providers = tauri::async_runtime::spawn_blocking(move || {
         let update_lock = update_app.state::<EnabledProvidersUpdateLock>();
         let _guard = update_lock.0.lock().unwrap_or_else(|error| error.into_inner());
         if is_custom_provider(&provider) {
             provider_keyring_entry(&provider)?.get_password()
                 .map_err(|_| "自定义供应商已删除，请重新添加。".to_string())?;
         }
-        save_provider_config_sync(provider, vendor_name, api_key, base_url, model, models)
+        save_provider_config_sync(provider, vendor_name, api_key, base_url, model, models)?;
+        Ok::<_, String>(enabled_providers_sync())
     })
     .await
     .map_err(|error| format!("保存配置任务失败：{error}"))??;
     let provider_order = current_preferences(&app).provider_order;
-    let enabled_providers = apply_provider_order(enabled_providers_sync(), &provider_order);
+    let enabled_providers = apply_provider_order(enabled_providers, &provider_order);
     if enabled_providers.contains(&saved_provider) {
         app.emit("enabled-providers-changed", enabled_providers)
-        .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())?;
     }
-    app.emit("provider-config-saved", &saved_provider)
-        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -1560,7 +1671,6 @@ async fn delete_custom_provider(app: AppHandle, provider: String) -> Result<Vec<
     if !is_custom_provider(&provider) {
         return Err("只能删除用户添加的自定义供应商。".to_string());
     }
-    let removed_provider = provider.clone();
     let update_app = app.clone();
     let provider_order = current_preferences(&app).provider_order;
     let (providers, reset_active_provider) = tauri::async_runtime::spawn_blocking(move || {
@@ -1578,8 +1688,6 @@ async fn delete_custom_provider(app: AppHandle, provider: String) -> Result<Vec<
     .await
     .map_err(|error| format!("删除自定义供应商任务失败：{error}"))??;
     app.emit("enabled-providers-changed", &providers)
-        .map_err(|error| error.to_string())?;
-    app.emit("provider-config-deleted", &removed_provider)
         .map_err(|error| error.to_string())?;
     if reset_active_provider {
         app.emit("active-provider-changed", serde_json::json!({
@@ -1698,7 +1806,7 @@ async fn test_proxy_connection(app: AppHandle, url: String) -> Result<String, St
     }
     let client = build_http_client(&preferences, Duration::from_secs(15))?;
     let response = client.get(parsed).send().await
-        .map_err(|error| format!("代理连接失败：{error}"))?;
+        .map_err(|error| format!("代理连接失败：{}", error.without_url()))?;
     let status = response.status();
     match status.as_u16() {
         407 => Err("代理服务器要求身份验证，请检查用户名和密码。".to_string()),
@@ -1734,9 +1842,14 @@ async fn set_user_preference(
         let shortcut_action = match preference.as_str() {
             "selectionShortcut" => Some(shortcuts::Action::Selection),
             "screenshotShortcut" => Some(shortcuts::Action::Screenshot),
+            "quickTranslateShortcut" => Some(shortcuts::Action::QuickTranslate),
             _ => None,
         };
-        let old_shortcut = if preference == "screenshotShortcut" { updated.screenshot_shortcut.clone() } else { updated.selection_shortcut.clone() };
+        let old_shortcut = match preference.as_str() {
+            "screenshotShortcut" => updated.screenshot_shortcut.clone(),
+            "quickTranslateShortcut" => updated.quick_translate_shortcut.clone(),
+            _ => updated.selection_shortcut.clone(),
+        };
         match preference.as_str() {
             "defaultOcrEngine" => {
                 updated.default_ocr_engine = serde_json::from_value(value)
@@ -1747,14 +1860,21 @@ async fn set_user_preference(
                     .map_err(|_| "翻译方向必须是智能中英互译、中文或英文。")?;
             }
             "toggleAutoSelection" => updated.auto_selection = !updated.auto_selection,
-            "selectionShortcut" | "screenshotShortcut" => {
+            "selectionShortcut" | "screenshotShortcut" | "quickTranslateShortcut" => {
                 let value = value.as_str().ok_or("快捷键格式错误。")?;
                 let shortcut = shortcuts::parse(value)?.name;
-                let other = if preference == "screenshotShortcut" { &updated.selection_shortcut } else { &updated.screenshot_shortcut };
-                if &shortcut == other { return Err("截图翻译与划词翻译不能使用相同的快捷键。".into()); }
+                let shortcuts = [("selectionShortcut", &updated.selection_shortcut),
+                    ("screenshotShortcut", &updated.screenshot_shortcut), ("quickTranslateShortcut", &updated.quick_translate_shortcut)];
+                if shortcuts.iter().any(|(name, other)| *name != preference && *other == &shortcut) {
+                    return Err("不同翻译功能不能使用相同的快捷键。".into());
+                }
                 update_app.try_state::<shortcuts::Shortcuts>().ok_or("快捷键服务不可用，请重启软件。")?
                     .set(shortcut_action.ok_or("快捷键类型无效。")?, &shortcut)?;
-                if preference == "screenshotShortcut" { updated.screenshot_shortcut = shortcut; } else { updated.selection_shortcut = shortcut; }
+                match preference.as_str() {
+                    "screenshotShortcut" => updated.screenshot_shortcut = shortcut,
+                    "quickTranslateShortcut" => updated.quick_translate_shortcut = shortcut,
+                    _ => updated.selection_shortcut = shortcut,
+                }
             }
             "autoSelection" => {
                 updated.auto_selection = value.as_bool()
@@ -1846,12 +1966,6 @@ async fn set_user_preference(
                         )
                     }
                 };
-            }
-            "proxyUrl" => {
-                updated.proxy_url = value
-                    .as_str()
-                    .ok_or_else(|| "proxyUrl must be a string".to_string())?
-                    .to_string();
             }
             "proxyType" => {
                 updated.proxy_type = match value.as_str() {
@@ -2333,9 +2447,8 @@ fn trigger_screenshot(app: AppHandle) {
 }
 
 fn report_screenshot_error(app: &AppHandle, request_id: u64, message: &str) {
-    show_translation_window(app, false);
     // OCR failures do not replace the displayed translation or invalidate its model controls.
-    let _ = app.emit("screenshot-error", TranslationError { request_id, message: message.into() });
+    report_window_error(app, "screenshot-error", request_id, message);
 }
 
 fn trigger_selection_shortcut(app: AppHandle, shortcut: String) {
@@ -2542,7 +2655,7 @@ fn initialize_selection_float(app: &AppHandle) -> Result<(), String> {
     })();
 
     if let Err(error) = result {
-        if let Err(close_error) = window.close() {
+        if let Err(close_error) = window.destroy() {
             eprintln!("Partially initialized selection float could not be closed: {close_error}");
         }
         return Err(error);
@@ -2550,7 +2663,6 @@ fn initialize_selection_float(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _instance = match single_instance::acquire() {
         Ok(Some(guard)) => guard,
@@ -2585,11 +2697,14 @@ pub fn run() {
         .manage(EnabledProvidersUpdateLock(Mutex::new(())))
         .manage(PreferencesUpdateLock(Mutex::new(())))
         .manage(PreferencesLoadFailure(preferences_load_failed))
+        .manage(Mutex::<TranslationWindowState>::default())
         .manage(Mutex::<AddProviderWindowState>::default())
         .manage(Mutex::<SettingsWindowState>::default())
         .manage(translation_runtime::TranslationRuntime::default())
+        .on_window_event(handle_resident_window_event)
         .setup(move |app| {
-            if let Some(window) = app.get_webview_window("main") {
+            {
+                let window = ensure_translation_window(app.handle())?;
                 let appearance = current_window_appearance(app.handle());
                 configure_standard_window_frame(
                     &window,
@@ -2599,7 +2714,7 @@ pub fn run() {
             }
             initialize_tray_icon(app)?;
             let initial = current_preferences(app.handle());
-            match shortcuts::Shortcuts::start(app.handle().clone(), &initial.selection_shortcut, &initial.screenshot_shortcut) {
+            match shortcuts::Shortcuts::start(app.handle().clone(), &initial.selection_shortcut, &initial.screenshot_shortcut, &initial.quick_translate_shortcut) {
                 Ok(service) => { app.manage(service); }
                 Err(error) => eprintln!("Shortcut initialization failed: {error}"),
             }
@@ -2642,6 +2757,7 @@ pub fn run() {
             test_proxy_connection,
             set_user_preference,
             hide_window,
+            translation_window_ready,
             minimize_window,
             set_window_appearance,
             open_settings_window,

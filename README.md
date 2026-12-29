@@ -4,14 +4,14 @@
 
 基于 **Tauri 2 · Rust · React 19 · TypeScript** 构建，支持自备 API Key 和 OpenAI 兼容接口。
 
-> Windows 免安装版以 ZIP 压缩包在 [Releases](https://github.com/wly-wf/ai_translate/releases) 发布。本项目不提供 API Key 或免费模型额度。
+> Windows 安装版（NSIS `*-setup.exe`）在 [Releases](https://github.com/wly-wf/ai_translate/releases) 发布。本项目不提供 API Key 或免费模型额度。
 
 ## 功能
 
 - **划词翻译**：选中文本后显示悬浮按钮，点击发起翻译，可通过托盘菜单开关。
 - **截图翻译**：点击标题栏的框选按钮，或托盘右键选择「截图翻译」，拖动框选后松开鼠标，本地 OCR 识别并交给已启用的模型翻译。Esc / 右键取消；支持多屏及不同缩放比例，识别后可分别切换各模型的翻译方向。
 - **多模型对照**：同时启用多个供应商和模型，各模型完成后独立展示结果，最多并发请求 4 个模型。
-- **快速翻译**：手动输入文本，并可设置默认模型。
+- **快速翻译**：按 Alt+Q 打开，手动输入文本，并可设置默认模型；可在“设置 → 快捷键”中修改组合键或恢复默认。
 - **翻译方向**：默认智能中英互译；明显以中文为主时译为英文，英文或难以判断的混合内容译为中文。可在“设置 → 偏好设置”选择始终译成中文或英文。模型卡片右上角的“文 / A”翻译图标仅切换该模型的方向并使用原文重译，其他模型的方向和结果保持不变。悬停查看当前方向；刷新沿用该模型的目标语言，新任务仍按默认方向翻译。
 - **供应商管理**：配置密钥、接口地址和模型，支持获取模型列表、测试连接、启停与排序。
 - **自定义接口**：添加多个 OpenAI 兼容供应商，独立管理配置。
@@ -31,9 +31,9 @@
 
 ## 获取与使用
 
-应用依赖 Microsoft Edge WebView2 Runtime。Windows 11 通常已包含该组件；如果启动时提示缺失，请安装 [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)。
+应用依赖 Microsoft Edge WebView2 Runtime。Windows 11 通常已包含该组件；如果系统缺失，安装程序会自动引导安装 [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)。
 
-从 Releases 下载 Windows x64 免安装版 ZIP，解压到任意目录，保持 `translator.exe` 和 `WebView2Loader.dll` 在同一目录，然后双击 EXE 运行。程序不会创建安装目录或开始菜单快捷方式，会常驻系统托盘；左键点击托盘图标打开快速翻译，右键点击进入设置或退出。
+从 Releases 下载 Windows x64 安装包（`AI Translate_<版本>_x64-setup.exe`），按向导安装即可（默认仅当前用户安装，无需管理员权限）。程序启动后常驻系统托盘；左键点击托盘图标打开快速翻译，右键点击进入设置或退出。覆盖安装新版本会自动关闭后台进程并保留已保存的配置、凭据与 OCR 组件；卸载时会自动清理开机自启项，勾选“删除应用数据”还会同时清理本地缓存、RapidOCR 组件及 Windows 凭据管理器中的本应用凭据。
 
 首次使用：
 
@@ -75,15 +75,15 @@ npm run tauri -- dev
 
 `npm run dev` 仅启动浏览器界面预览。划词、凭据保存和翻译等桌面功能需要通过 `npm run tauri dev` 运行。
 
-### 构建可执行程序
+### 构建安装包
 
 ```powershell
-npm run tauri -- build --no-bundle
+npm run tauri -- build
 ```
 
-当前 GNU 工具链的构建结果位于 `src-tauri/target/release/`。发布时将 `translator.exe` 与同目录的 `WebView2Loader.dll` 放入同一个 ZIP；解压后保持两个文件在同一目录。只复制 EXE 会因缺少 DLL 而无法启动。当前配置不生成安装包。目标系统仍需 Microsoft Edge WebView2 Runtime。
+NSIS 安装包输出在 `src-tauri/target/release/bundle/nsis/`（例如 `AI Translate_0.1.0_x64-setup.exe`），安装/卸载钩子位于 `src-tauri/windows/hooks.nsh`。目标系统缺失 WebView2 时会由安装器自动引导下载安装 Microsoft Edge WebView2 Runtime。
 
-默认构建未进行 Windows 代码签名，下载后可能出现发布者或 SmartScreen 提示。如需签名，请参考 [Tauri 的 Windows 签名说明](https://v2.tauri.app/distribute/sign/windows/)，并在签名后计算最终文件的哈希。程序内「关于」页面包含开源许可和第三方图标声明。
+默认构建未进行 Windows 代码签名，下载后可能出现发布者或 SmartScreen 提示。如需签名，请参考 [Tauri 的 Windows 签名说明](https://v2.tauri.app/distribute/sign/windows/)，并在签名后计算最终安装包的哈希。程序内「关于」页面包含开源许可和第三方图标声明。
 
 ### 检查与测试
 
@@ -100,14 +100,26 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ```text
 src/
-  MainWindow.tsx          翻译结果与快速翻译
-  SettingsWindow.tsx      供应商、偏好和代理设置
-  AddProviderWindow.tsx   自定义供应商窗口
-  SelectionFloat.tsx      划词悬浮按钮
-  sharedUI.tsx            共享界面组件
+  main.tsx                前端入口（按窗口 label 分发）
+  WindowApp.tsx           标准窗口路由容器
+  windows/                主窗口、设置、添加供应商与划词悬浮按钮
+  components/             共享 UI 与设置子模块（字体、OCR、快捷键）
+  hooks/                  用户偏好、窗口拖拽与长按排序 Hooks
+  lib/                    供应商配置、字体解析与快照工具
+  styles/                 浅色/深色主题与悬浮窗样式
+  assets/                 供应商图标与第三方声明
+  __tests__/              前端单元测试与测试辅助
 src-tauri/
-  src/                   窗口、取词、凭据、网络与翻译逻辑
-  tauri.conf.json         桌面应用与打包配置
+  src/
+    main.rs               进程入口（GUI 与辅助子进程分发）
+    lib.rs                窗口、托盘、凭据与 Tauri 命令编排
+    custom_providers.rs   自定义供应商持久化
+    desktop/              原生边框、布局、快捷键、系统字体、自启与单实例
+    ocr/                  截图选区、微信 OCR 与 RapidOCR 集成
+    selection/            全局鼠标钩子、划词捕获与选区状态机
+    translation/          翻译协议、方向检测、质量兜底、并发控制与网络
+  windows/hooks.nsh       NSIS 安装/卸载钩子（关闭托盘进程、凭据清理）
+  tauri.conf.json         桌面应用与 NSIS 安装包配置
 ```
 
 `docs/` 用于本地工作文档，已加入 `.gitignore`，不纳入后续提交。
@@ -115,7 +127,7 @@ src-tauri/
 ## 数据与行为说明
 
 - 发起翻译时，待翻译文本会发送到你配置并启用的服务商；服务商可能收费并按自己的政策处理数据。不要翻译不希望发送给该服务商的敏感文本。
-- API Key、代理凭据及设置保存在 Windows Credential Manager 中；WebView 的本地存储仅缓存外观设置。卸载应用不一定清除 Windows 中已保存的凭据。
+- API Key、代理凭据及设置保存在 Windows Credential Manager 中；WebView 的本地存储仅缓存外观设置。卸载时勾选“删除应用数据”会同时清除这些凭据与本地缓存，不勾选或覆盖升级时会保留。
 - 取词优先使用 Windows UI Automation；目标控件不提供可用选区时，在符合条件的场景下临时使用 `Ctrl+C` 读取文本，并尝试安全恢复原剪贴板。
 - 新翻译批次会取消旧批次的本地任务；服务端已经收到的请求不保证被取消。
 - 对 DeepSeek、Xiaomi MiMo 和阿里云百炼的翻译请求会发送关闭思考的参数，其他服务使用供应商默认行为。
@@ -153,8 +165,8 @@ src-tauri/
 
 1. 同步 `package.json`、`src-tauri/Cargo.toml` 与 `src-tauri/tauri.conf.json` 中的版本号。
 2. 运行上面的自动化检查，并在干净的 Windows 11 环境中验证可执行文件及主要功能。
-3. 构建便携版 ZIP，并在解压后的目录验证启动及主要功能；如使用代码签名，先签署 EXE，再重新生成 ZIP 并计算最终 ZIP 的 SHA-256 哈希。
-4. 在 [Releases](https://github.com/wly-wf/ai_translate/releases) 发布 ZIP、版本说明和已知限制。此仓库目前没有配置自动更新，后续版本需要手动下载替换。
+3. 构建 NSIS 安装包，在干净的 Windows 11 环境中验证首次安装、覆盖升级、卸载（含清理自启与可选清理数据/凭据）及主要功能；如使用代码签名，对主程序与安装包签名后计算最终安装包的 SHA-256 哈希。
+4. 在 [Releases](https://github.com/wly-wf/ai_translate/releases) 发布安装包、版本说明和已知限制。此仓库目前没有配置自动更新，后续版本可通过运行新版安装程序覆盖升级。
 
 ## 许可证
 
