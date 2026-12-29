@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AI Translate",
+  "productName": "Duuink",
+  "mainBinaryName": "Duuink",
   "version": "0.1.0",
-  "identifier": "com.aitranslate.desktop",
+  "identifier": "com.duuink.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AI Translate",
+        "title": "Duuink",
         "width": 480,
         "height": 660,
         "minWidth": 390,
@@ -36,7 +37,7 @@
     "active": true,
     "targets": ["nsis"],
     "publisher": "wly-wf",
-    "homepage": "https://github.com/wly-wf/ai_translate",
+    "homepage": "https://github.com/wly-wf/duuink",
     "copyright": "Copyright (c) wly-wf",
     "shortDescription": "Windows desktop AI translation app",
     "category": "Utility",

@@ -63,6 +63,7 @@ describe("App", () => {
 
   beforeEach(() => {
     mockWindowLabel("main");
+    window.localStorage.removeItem("duuink-appearance");
     window.localStorage.removeItem("ai-translate-appearance");
     delete document.documentElement.dataset.theme;
     delete document.documentElement.dataset.themeMode;
@@ -276,8 +277,8 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "关于" }));
 
     const brand = container.querySelector(".about-brand");
-    expect(brand).toHaveTextContent("AI Translate");
-    expect(screen.getByRole("heading", { level: 2, name: "AI Translate" })).toBeInTheDocument();
+    expect(brand).toHaveTextContent("Duuink");
+    expect(screen.getByRole("heading", { level: 2, name: "Duuink" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "软件介绍" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "版本与更新" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "开源与反馈" })).not.toBeInTheDocument();
@@ -287,10 +288,10 @@ describe("App", () => {
     expect(screen.getByText("GitHub Issues")).toBeInTheDocument();
     expect(screen.queryByText("检查更新")).not.toBeInTheDocument();
     expect(screen.queryByText("自动更新暂不可用；源代码与问题反馈可通过上方入口访问。")).not.toBeInTheDocument();
-    const repositoryLink = screen.getByRole("link", { name: /https:\/\/github\.com\/wly-wf\/ai_translate$/ });
-    const issuesLink = screen.getByRole("link", { name: /https:\/\/github\.com\/wly-wf\/ai_translate\/issues$/ });
-    expect(repositoryLink).toHaveAttribute("href", "https://github.com/wly-wf/ai_translate");
-    expect(issuesLink).toHaveAttribute("href", "https://github.com/wly-wf/ai_translate/issues");
+    const repositoryLink = screen.getByRole("link", { name: /https:\/\/github\.com\/wly-wf\/duuink$/ });
+    const issuesLink = screen.getByRole("link", { name: /https:\/\/github\.com\/wly-wf\/duuink\/issues$/ });
+    expect(repositoryLink).toHaveAttribute("href", "https://github.com/wly-wf/duuink");
+    expect(issuesLink).toHaveAttribute("href", "https://github.com/wly-wf/duuink/issues");
   });
 
   it("only reveals add-provider after its lazy-loaded form has mounted", async () => {
@@ -317,7 +318,7 @@ describe("App", () => {
 
     expect(screen.getByRole("heading", { name: "添加自定义供应商" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "返回设置" })).not.toBeInTheDocument();
-    expect(screen.queryByText("AI Translate")).not.toBeInTheDocument();
+    expect(screen.queryByText("Duuink")).not.toBeInTheDocument();
     expect(screen.getByText("OpenAI 兼容接口")).toBeInTheDocument();
     expect(screen.getByLabelText("供应商名称")).toHaveValue("");
     expect(screen.getByLabelText("供应商名称")).toHaveAttribute("placeholder", "供应商名称");

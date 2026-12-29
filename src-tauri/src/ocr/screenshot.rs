@@ -123,8 +123,22 @@ impl Drop for Dib {
     } }
 }
 
+struct Pen(HPEN);
+impl Pen {
+    unsafe fn solid(width: i32, color: COLORREF) -> Self {
+        Self(CreatePen(PS_SOLID, width, color))
+    }
+}
+impl Drop for Pen {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe { let _ = DeleteObject(self.0.into()); }
+        }
+    }
+}
+
 struct Overlay {
-    original: Dib, dimmed: Dib, frame: Dib, start: Option<POINT>, end: POINT,
+    original: Dib, dimmed: Dib, frame: Dib, border_pen: Pen, start: Option<POINT>, end: POINT,
     selected: Option<Region>, done: bool,
 }
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -147,11 +161,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             let _ = BitBlt(dc, 0, 0, state.original.width, state.original.height, Some(state.dimmed.dc), 0, 0, SRCCOPY);
             if let Some(region) = state.start.and_then(|a| selection(a, state.end, state.original.width, state.original.height)) {
                 let _ = BitBlt(dc, region.x, region.y, region.width, region.height, Some(state.original.dc), region.x, region.y, SRCCOPY);
-                let pen = CreatePen(PS_SOLID, 2, COLORREF(0x00df9a56));
-                let old_pen = SelectObject(dc, pen.into());
+                let old_pen = SelectObject(dc, state.border_pen.0.into());
                 let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
                 let _ = Rectangle(dc, region.x, region.y, region.x + region.width, region.y + region.height);
-                SelectObject(dc, old_brush); SelectObject(dc, old_pen); let _ = DeleteObject(pen.into());
+                SelectObject(dc, old_brush); SelectObject(dc, old_pen);
             }
             // Keep instructions next to the cursor, including on secondary monitors.
             SetBkMode(dc, TRANSPARENT); SetTextColor(dc, COLORREF(0x00ffffff));
@@ -209,8 +222,8 @@ unsafe fn capture_inner() -> windows::core::Result<Option<Image>> {
     for (dest, src) in dest.iter_mut().zip(original.pixels()) { *dest = (u16::from(*src) * 55 / 100) as u8; }
     let frame = Dib::new(width, height)?;
     let mut cursor = POINT::default(); let _ = GetCursorPos(&mut cursor);
-    let mut state = Box::new(Overlay { original, dimmed, frame, start: None, end: POINT { x: cursor.x - x, y: cursor.y - y }, selected: None, done: false });
-    let class = w!("AITranslateScreenshot");
+    let mut state = Box::new(Overlay { original, dimmed, frame, border_pen: Pen::solid(2, COLORREF(0x00df9a56)), start: None, end: POINT { x: cursor.x - x, y: cursor.y - y }, selected: None, done: false });
+    let class = w!("DuuinkScreenshot");
     let wc = WNDCLASSW { lpfnWndProc: Some(window_proc), lpszClassName: class,
         hCursor: LoadCursorW(None, IDC_CROSS)?, ..Default::default() };
     // The class is process-wide and reused by later captures.
@@ -259,8 +272,8 @@ mod tests {
             impl Drop for ProbeWindow {
                 fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.0); } }
             }
-            let background_class = w!("AITranslateCaptureHideBackgroundTest");
-            let foreground_class = w!("AITranslateCaptureHideForegroundTest");
+            let background_class = w!("DuuinkCaptureHideBackgroundTest");
+            let foreground_class = w!("DuuinkCaptureHideForegroundTest");
             for (class, brush) in [(background_class, BLACK_BRUSH), (foreground_class, WHITE_BRUSH)] {
                 RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(probe_proc), lpszClassName: class,
                     hbrBackground: HBRUSH(GetStockObject(brush).0), ..Default::default() });
@@ -313,10 +326,10 @@ mod tests {
     #[test]
     fn native_overlay_accepts_drag_and_escape_without_showing_a_window() {
         unsafe {
-            let class = w!("AITranslateScreenshotTest");
+            let class = w!("DuuinkScreenshotTest");
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window_proc), lpszClassName: class, ..Default::default() });
             let mut state = Box::new(Overlay { original: Dib::new(100, 80).unwrap(), dimmed: Dib::new(100, 80).unwrap(),
-                frame: Dib::new(100, 80).unwrap(), start: None, end: POINT::default(), selected: None, done: false });
+                frame: Dib::new(100, 80).unwrap(), border_pen: Pen::solid(2, COLORREF(0x00df9a56)), start: None, end: POINT::default(), selected: None, done: false });
             let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("test"), WS_POPUP, 0, 0, 100, 80,
                 None, None, None, Some((&mut *state as *mut Overlay).cast())).unwrap();
             SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(0)), Some(LPARAM(10 | (20 << 16))));
@@ -333,10 +346,10 @@ mod tests {
     #[test]
     fn buffered_redraw_clears_old_selection_without_changing_capture_pixels() {
         unsafe {
-            let class = w!("AITranslateScreenshotPaintTest");
+            let class = w!("DuuinkScreenshotPaintTest");
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window_proc), lpszClassName: class, ..Default::default() });
             let mut state = Box::new(Overlay { original: Dib::new(640, 240).unwrap(), dimmed: Dib::new(640, 240).unwrap(),
-                frame: Dib::new(640, 240).unwrap(), start: Some(POINT { x: 10, y: 20 }),
+                frame: Dib::new(640, 240).unwrap(), border_pen: Pen::solid(2, COLORREF(0x00df9a56)), start: Some(POINT { x: 10, y: 20 }),
                 end: POINT { x: 400, y: 140 }, selected: None, done: false });
             PatBlt(state.original.dc, 0, 0, 640, 240, WHITENESS).unwrap();
             PatBlt(state.dimmed.dc, 0, 0, 640, 240, BLACKNESS).unwrap();

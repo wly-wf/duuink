@@ -1,33 +1,17 @@
-import { FontSettings } from "../components/FontSettings";
-import { OcrSettings } from "../components/OcrSettings";
+import { AboutSettingsPage } from "../components/settings/AboutSettingsPage";
+import { PreferencesSettingsPage } from "../components/settings/PreferencesSettingsPage";
+import { ProxySettingsPage } from "../components/settings/ProxySettingsPage";
 import { ShortcutSettings } from "../components/ShortcutSettings";
 import { isCustomProvider, type SettingsProviderId, type ProviderId, type GenericProviderId } from "../lib/providerTypes";
-import { type ThemeMode, type ProxyType, type ProxyMode, FONT_SIZE_LIMITS, isTauriDesktop, nativeInvoke, useUserPreferences } from "../hooks/useUserPreferences";
+import { isTauriDesktop, nativeInvoke, useUserPreferences } from "../hooks/useUserPreferences";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ProviderWrites } from "../lib/providerWrites";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
 import appIcon from "../../src-tauri/icons/tray-icon.svg";
-import projectLicense from "../../LICENSE?raw";
-import providerNotices from "../assets/providers/NOTICE.md?raw";
-import uiNotices from "../assets/ui/NOTICE.md?raw";
-import { type SettingsPage, type SettingsProvider, type ProviderDraft, type ProviderConfigResponse, type ConnectionState, type ModelChoice, APP_VERSION, PROJECT_LINKS, settingsProvider, SETTINGS_PROVIDERS, ALL_SETTINGS_PROVIDERS, createProviderDrafts, uniqueModels, withCustomProviderIdentity, modelsFromConfig, draftFromConfig, modelChoiceKey, orderProviders } from "../lib/providerCatalog";
-import { ProviderIcon, ModelPicker, InlineSelect, SegmentedControl, AccentColorPicker, FontSizeStepper, preferenceNoticeMessage, Icon, SearchIcon, ModelAddIcon, ModelRefreshIcon, DeleteIcon, AvailableModelsDialog, SettingsNavIcon, AboutIcon, ApiKeyInput, useDialogLifecycle } from "../components/sharedUI";
+import { type SettingsPage, type SettingsProvider, type ProviderDraft, type ProviderConfigResponse, type ConnectionState, settingsProvider, SETTINGS_PROVIDERS, ALL_SETTINGS_PROVIDERS, createProviderDrafts, uniqueModels, withCustomProviderIdentity, modelsFromConfig, draftFromConfig, modelChoiceKey, orderProviders } from "../lib/providerCatalog";
+import { ProviderIcon, InlineSelect, preferenceNoticeMessage, Icon, SearchIcon, ModelAddIcon, ModelRefreshIcon, DeleteIcon, AvailableModelsDialog, SettingsNavIcon, ApiKeyInput, useDialogLifecycle } from "../components/sharedUI";
 import { useWindowDrag } from "../hooks/useWindowDrag";
-
-// Render the local notices as document blocks; prose reflows with window width.
-function LegalNotice({ text }: { text: string }) {
-  const blocks = text.replace(/\r\n?/g, "\n").trim().split(/\n{2,}/);
-  const inline = (value: string) => value.split(/(`[^`]+`)/g).map((part, index) =>
-    part.startsWith("`") ? <code key={index}>{part.slice(1, -1)}</code> : part);
-  return <>{blocks.map((block, index) => {
-    if (block.startsWith("# ")) return <h3 key={index}>{block.slice(2)}</h3>;
-    if (block === "MIT License") return <h4 key={index}>{block}</h4>;
-    if (block.startsWith("- ")) return <ul key={index}>{block.split("\n").map((item, itemIndex) =>
-      <li key={itemIndex}>{inline(item.replace(/^- /, ""))}</li>)}</ul>;
-    return <p key={index}>{inline(block.replace(/\n/g, " "))}</p>;
-  })}</>;
-}
 
 const SETTINGS_NAV_ITEMS: { page: Exclude<SettingsPage, "generic">; label: string }[] = [
   { page: "preferences", label: "偏好设置" },
@@ -42,9 +26,6 @@ export function SettingsWindow() {
   useEffect(() => {
     if (isTauriDesktop()) void nativeInvoke("settings_window_ready").catch((error) => console.error("Settings window ready failed:", error));
   }, []);
-  const [autostart, setAutostart] = useState(false);
-  const [autostartBusy, setAutostartBusy] = useState(true);
-  const [autostartError, setAutostartError] = useState("");
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("preferences");
   const settingsMainRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -70,7 +51,6 @@ export function SettingsWindow() {
     preferencesError,
   } = useUserPreferences();
   const [notice, setNotice] = useState("");
-  const [proxyTestState, setProxyTestState] = useState<{ status: "idle" | "testing" | "success" | "error"; message: string }>({ status: "idle", message: "" });
   const [providerSearch, setProviderSearch] = useState("");
   const [providerOrderPreview, setProviderOrderPreview] = useState<ProviderId[] | null>(null);
   const [providerContextMenu, setProviderContextMenu] = useState<{ providerId: GenericProviderId; x: number; y: number } | null>(null);
@@ -94,7 +74,7 @@ export function SettingsWindow() {
   const initialConfigReads = useRef(new Map<SettingsProviderId, Promise<ProviderConfigResponse | null>>());
   const deletedCustomProviders = useRef(new Set<string>());
   const deletingProviders = useRef(new Set<ProviderId>());
-  const providerAutoSaveTimers = useRef<Partial<Record<SettingsProviderId, number>>>({});
+  const providerAutoSavePending = useRef<Partial<Record<SettingsProviderId, { timer: number; commit: () => void }>>>({});
   const providerAutoSaveRequestIds = useRef<Partial<Record<SettingsProviderId, number>>>({});
   const providerDraftsRef = useRef(providerDrafts);
   const modelFetchButtonRef = useRef<HTMLButtonElement>(null);
@@ -128,34 +108,25 @@ export function SettingsWindow() {
     if (message) setNotice(message);
   }, [preferencesError]);
 
-  useEffect(() => {
-    if (settingsPage !== "preferences") return;
-    let cancelled = false;
-    setAutostartBusy(true);
-    setAutostartError("");
-    void nativeInvoke<boolean>("get_autostart")
-      .then((enabled) => { if (!cancelled) setAutostart(Boolean(enabled)); })
-      .catch((error) => { if (!cancelled) setAutostartError(String(error)); })
-      .finally(() => { if (!cancelled) setAutostartBusy(false); });
-    return () => { cancelled = true; };
-  }, [settingsPage]);
-
-  async function updateAutostart(enabled: boolean) {
-    setAutostartBusy(true);
-    setAutostartError("");
-    try {
-      setAutostart(await nativeInvoke<boolean>("set_autostart", { enabled }));
-    } catch (error) {
-      setAutostartError(String(error));
-    } finally {
-      setAutostartBusy(false);
+  function flushProviderAutoSaves() {
+    for (const [providerId, pending] of Object.entries(providerAutoSavePending.current) as [SettingsProviderId, { timer: number; commit: () => void } | undefined][]) {
+      if (!pending) continue;
+      window.clearTimeout(pending.timer);
+      delete providerAutoSavePending.current[providerId];
+      pending.commit();
     }
   }
 
-  useEffect(() => () => {
-    Object.values(providerAutoSaveTimers.current).forEach((timer) => {
-      if (timer !== undefined) window.clearTimeout(timer);
-    });
+  useEffect(() => {
+    const flushOnUnload = () => {
+      flushProviderAutoSaves();
+      void flushPreferenceUpdates().catch(() => undefined);
+    };
+    window.addEventListener("beforeunload", flushOnUnload);
+    return () => {
+      window.removeEventListener("beforeunload", flushOnUnload);
+      flushProviderAutoSaves();
+    };
   }, []);
 
   useEffect(() => {
@@ -584,24 +555,28 @@ export function SettingsWindow() {
 
   function scheduleProviderAutoSave(providerId: SettingsProviderId, draft: ProviderDraft) {
     if (deletingProviders.current.has(providerId)) return;
-    const pendingTimer = providerAutoSaveTimers.current[providerId];
-    if (pendingTimer !== undefined) window.clearTimeout(pendingTimer);
+    const pending = providerAutoSavePending.current[providerId];
+    if (pending) window.clearTimeout(pending.timer);
     const models = uniqueModels(draft.models);
     if (!draft.baseUrl.trim() || !models.length) {
       setNotice("修改尚未保存：请填写接口地址，并至少保留一个有效模型。");
-      delete providerAutoSaveTimers.current[providerId];
+      delete providerAutoSavePending.current[providerId];
       return;
     }
-    providerAutoSaveTimers.current[providerId] = window.setTimeout(() => {
-      delete providerAutoSaveTimers.current[providerId];
+    const commit = () => {
       void persistProviderDraft(providerId, draft, models);
+    };
+    const timer = window.setTimeout(() => {
+      delete providerAutoSavePending.current[providerId];
+      commit();
     }, 500);
+    providerAutoSavePending.current[providerId] = { timer, commit };
   }
 
   function cancelProviderAutoSave(providerId: SettingsProviderId) {
-    const pendingTimer = providerAutoSaveTimers.current[providerId];
-    if (pendingTimer !== undefined) window.clearTimeout(pendingTimer);
-    delete providerAutoSaveTimers.current[providerId];
+    const pending = providerAutoSavePending.current[providerId];
+    if (pending) window.clearTimeout(pending.timer);
+    delete providerAutoSavePending.current[providerId];
   }
 
   async function persistProviderDraft(providerId: SettingsProviderId, draft: ProviderDraft, models: string[]) {
@@ -821,111 +796,56 @@ export function SettingsWindow() {
       const provider = providerCollection.find((item) => item.id === providerId);
       return provider ? (settingsEnabledProviderModels[providerId] ?? [provider.model]).map((model) => ({ id: modelChoiceKey(providerId, model), providerId, model, vendor: provider.vendor })) : [];
     });
-    return <div className="settings-page-view preferences-settings-page">
-      <section className="preferences-section" aria-labelledby="preferences-general-title">
-        <header className="preferences-section-heading"><h2 id="preferences-general-title">偏好</h2></header>
-        <div className="preferences-section-rows">
-          <div className="default-quick-model-card"><div className="default-quick-model-copy"><strong>默认快速翻译模型</strong></div><div className="default-quick-model-control">{renderQuickModelTrigger(defaultModelChoices)}</div></div>
-          <div className="preference-setting-row direction-setting-row">
-            <div><strong>新任务默认翻译方向</strong></div>
-            <InlineSelect ariaLabel="新任务默认翻译方向" showCheck={false} value={{ auto: "智能中英互译", zh: "始终译成中文", en: "始终译成英文" }[translationDirection]}
-              options={["智能中英互译", "始终译成中文", "始终译成英文"]}
-              onChange={(value) => setTranslationDirection(value === "始终译成中文" ? "zh" : value === "始终译成英文" ? "en" : "auto")} />
-          </div>
-          <div className="appearance-setting-row"><div><strong>颜色模式</strong></div><SegmentedControl ariaLabel="颜色模式" value={themeMode} options={[{ value: "light", label: "浅色", icon: "light" }, { value: "dark", label: "深色", icon: "dark" }, { value: "system", label: "跟随系统", icon: "system" }]} onChange={(value) => setThemeMode(value as ThemeMode)} /></div>
-          <div className="accent-color-setting-row"><div><strong>主题色</strong></div><AccentColorPicker value={accentColor} onChange={setAccentColor} /></div>
-        </div>
-      </section>
-      <section className="preferences-section" aria-labelledby="preferences-font-title">
-        <header className="preferences-section-heading"><h2 id="preferences-font-title">字体</h2></header>
-        <FontSettings sourceFont={sourceFont} translationFont={translationFont} setSourceFont={setSourceFont} setTranslationFont={setTranslationFont} fontError={fontError} />
-        <div className="preferences-section-rows">
-          <div className="font-size-setting-row"><div><strong>原文字号</strong></div><FontSizeStepper ariaLabel="原文字号" value={sourceFontSize} limits={FONT_SIZE_LIMITS} onChange={setSourceFontSize} /></div>
-          <div className="font-size-setting-row"><div><strong>译文字号</strong></div><FontSizeStepper ariaLabel="译文字号" value={translationFontSize} limits={FONT_SIZE_LIMITS} onChange={setTranslationFontSize} /></div>
-        </div>
-      </section>
-      <section className="preferences-section" aria-labelledby="preferences-screenshot-title">
-        <header className="preferences-section-heading"><h2 id="preferences-screenshot-title">截图翻译</h2></header>
-        <div className="preferences-section-rows">
-          <div className="preference-setting-row direction-setting-row ocr-default-setting-row"><div><strong>默认 OCR</strong></div><InlineSelect ariaLabel="默认 OCR" showCheck={false} value={defaultOcrEngine === "rapidocr" ? "RapidOCR" : "微信 OCR"} options={["微信 OCR", "RapidOCR"]} onChange={(value) => setDefaultOcrEngine(value === "RapidOCR" ? "rapidocr" : "wechat")} /></div>
-          <OcrSettings />
-        </div>
-      </section>
-      <section className="preferences-section" aria-labelledby="preferences-other-title">
-        <header className="preferences-section-heading"><h2 id="preferences-other-title">其他</h2></header>
-        <div className="preferences-section-rows"><div className="preference-setting-row"><div><strong>启动时自动运行</strong></div><label className="settings-switch"><input autoComplete="off" aria-label="启动时自动运行" type="checkbox" checked={autostart} disabled={autostartBusy} onChange={(event) => void updateAutostart(event.target.checked)} /><span aria-hidden="true" /></label></div></div>
-        {autostartError && <p className="notice" role="alert">{autostartError}</p>}
-      </section>
-    </div>;
-  }
-
-  function renderQuickModelTrigger(choices: ModelChoice[]) {
-    const selectedChoice = choices.find((choice) => choice.providerId === quickTranslateProvider && (choice.model === quickTranslateModel || quickTranslateModel === null)) ?? null;
-    return <ModelPicker
-      value={selectedChoice?.id ?? null}
-      choices={choices}
-      ariaLabel="设置默认快速翻译模型"
-      onChange={(choice) => {
-        setQuickTranslateProvider(choice.providerId);
-        setQuickTranslateModel(choice.model);
-      }}
+    return <PreferencesSettingsPage
+      defaultModelChoices={defaultModelChoices}
+      quickTranslateProvider={quickTranslateProvider}
+      quickTranslateModel={quickTranslateModel}
+      setQuickTranslateProvider={setQuickTranslateProvider}
+      setQuickTranslateModel={setQuickTranslateModel}
+      translationDirection={translationDirection}
+      setTranslationDirection={setTranslationDirection}
+      themeMode={themeMode}
+      setThemeMode={setThemeMode}
+      accentColor={accentColor}
+      setAccentColor={setAccentColor}
+      sourceFont={sourceFont}
+      translationFont={translationFont}
+      setSourceFont={setSourceFont}
+      setTranslationFont={setTranslationFont}
+      fontError={fontError}
+      sourceFontSize={sourceFontSize}
+      translationFontSize={translationFontSize}
+      setSourceFontSize={setSourceFontSize}
+      setTranslationFontSize={setTranslationFontSize}
+      defaultOcrEngine={defaultOcrEngine}
+      setDefaultOcrEngine={setDefaultOcrEngine}
     />;
   }
 
   function renderProxyPage() {
-    const proxyEnabled = proxyMode === "custom";
-    const proxyActive = proxyMode !== "disabled";
-    const proxyModeLabels: Record<ProxyMode, string> = { disabled: "直连", system: "环境变量代理", custom: "自定义代理" };
-    const proxyTypeLabels: Record<ProxyType, string> = { http: "HTTP", https: "HTTPS", socks4: "SOCKS4", socks5: "SOCKS5" };
-    const testProxy = async () => {
-      if (!proxyActive || !proxyTestUrl.trim()) return;
-      setProxyTestState({ status: "testing", message: "正在测试代理连接…" });
-      try {
-        await flushPreferenceUpdates();
-        const message = await nativeInvoke<string>("test_proxy_connection", { url: proxyTestUrl.trim() });
-        setProxyTestState({ status: "success", message });
-      } catch (error) {
-        setProxyTestState({ status: "error", message: String(error) });
-      }
-    };
-    return <div className="settings-page-view proxy-settings-page">
-      <section className="proxy-settings-card" aria-labelledby="proxy-settings-title">
-        <h2 id="proxy-settings-title">代理设置</h2>
-        <div className="proxy-settings-rows">
-          <div className="proxy-form-row"><span>连接方式</span><InlineSelect showCheck={false} ariaLabel="代理模式" value={proxyModeLabels[proxyMode]} options={Object.values(proxyModeLabels)} onChange={(label) => setProxyMode((Object.keys(proxyModeLabels) as ProxyMode[]).find((mode) => proxyModeLabels[mode] === label) ?? "disabled")} /></div>
-          <div className="proxy-form-row"><span>代理类型</span><InlineSelect showCheck={false} ariaLabel="代理类型" value={proxyTypeLabels[proxyType]} options={Object.values(proxyTypeLabels)} disabled={!proxyEnabled} onChange={(label) => setProxyType((Object.keys(proxyTypeLabels) as ProxyType[]).find((type) => proxyTypeLabels[type] === label) ?? "http")} /></div>
-          <label className="proxy-form-row"><span>服务器地址</span><input autoComplete="off" aria-label="服务器地址" value={proxyHost} disabled={!proxyEnabled} onChange={(event) => setProxyHost(event.target.value)} placeholder="127.0.0.1" spellCheck={false} /></label>
-          <label className="proxy-form-row"><span>端口</span><input autoComplete="off" aria-label="端口" inputMode="numeric" value={proxyPort} disabled={!proxyEnabled} onChange={(event) => setProxyPort(event.target.value.replace(/\D/g, ""))} placeholder="7890" /></label>
-          <label className="proxy-form-row"><span>用户名</span><input autoComplete="off" aria-label="代理用户名" value={proxyUsername} disabled={!proxyEnabled} onChange={(event) => setProxyUsername(event.target.value)} placeholder="可选" /></label>
-          <label className="proxy-form-row"><span>密码</span><input aria-label="代理密码" type="password" value={proxyPassword} disabled={!proxyEnabled} onChange={(event) => setProxyPassword(event.target.value)} placeholder="可选" autoComplete="new-password" /></label>
-          <label className="proxy-form-row"><span>代理绕过</span><textarea autoComplete="off" aria-label="代理绕过地址" value={proxyBypass} disabled={!proxyEnabled} onChange={(event) => setProxyBypass(event.target.value)} spellCheck={false} /></label>
-          <p className="proxy-priority-note">{proxyMode === "custom" ? "适用于 Clash、Mihomo 等本地代理；常见配置为 HTTP、127.0.0.1、7890。" : proxyMode === "system" ? "使用 HTTP_PROXY、HTTPS_PROXY、ALL_PROXY 等系统环境代理设置。" : "所有模型请求直接连接，不使用 HTTP 代理。"}</p>
-        </div>
-      </section>
-      <section className="proxy-test-panel" aria-label="代理连接测试">
-        <label className="proxy-test-url"><span>连接测试</span><input autoComplete="off" aria-label="代理测试地址" value={proxyTestUrl} disabled={!proxyActive} onChange={(event) => setProxyTestUrl(event.target.value)} spellCheck={false} /></label>
-        <button type="button" onClick={() => void testProxy()} disabled={!proxyActive || proxyTestState.status === "testing"}>{proxyTestState.status === "testing" ? "测试中…" : "测试"}</button>
-        {proxyTestState.status !== "idle" && <p className={`proxy-test-result ${proxyTestState.status}`} role="status">{proxyTestState.message}</p>}
-      </section>
-    </div>;
+    return <ProxySettingsPage
+      proxyMode={proxyMode}
+      proxyType={proxyType}
+      proxyHost={proxyHost}
+      proxyPort={proxyPort}
+      proxyUsername={proxyUsername}
+      proxyPassword={proxyPassword}
+      proxyBypass={proxyBypass}
+      proxyTestUrl={proxyTestUrl}
+      setProxyMode={setProxyMode}
+      setProxyType={setProxyType}
+      setProxyHost={setProxyHost}
+      setProxyPort={setProxyPort}
+      setProxyUsername={setProxyUsername}
+      setProxyPassword={setProxyPassword}
+      setProxyBypass={setProxyBypass}
+      setProxyTestUrl={setProxyTestUrl}
+      flushPreferenceUpdates={flushPreferenceUpdates}
+    />;
   }
 
   function renderAboutPage() {
-    return <div className="settings-page-view about-page">
-      <header className="about-brand"><img src={appIcon} alt="" /><div><h2>AI Translate</h2><p>轻量、快速的 Windows 桌面翻译工具</p></div></header>
-      <div className="about-info-list" aria-label="软件信息">
-        <div className="about-info-row"><span className="about-link-icon" aria-hidden="true"><AboutIcon name="version" /></span><strong>版本</strong><span className="about-info-value">v{APP_VERSION} · 开发预览版</span></div>
-        {PROJECT_LINKS.map((link) => <div className="about-info-row" key={link.id}><span className="about-link-icon" aria-hidden="true"><AboutIcon name={link.id === "repository" ? "github" : "issues"} /></span><strong>{link.title}</strong><a className="about-link-action" href={link.url} target="_blank" rel="noreferrer">{link.url}</a></div>)}
-      </div>
-      <details className="about-licenses">
-        <summary>开源许可与第三方声明</summary>
-        <div className="about-license-content" role="region" aria-label="开源许可与第三方声明正文" tabIndex={0}>
-          <section className="about-license-section"><h3>项目许可证</h3><LegalNotice text={projectLicense} /></section>
-          <section className="about-license-section"><LegalNotice text={providerNotices} /></section>
-          <section className="about-license-section"><LegalNotice text={uiNotices} /></section>
-        </div>
-      </details>
-    </div>;
+    return <AboutSettingsPage />;
   }
 
   function renderProviderContextMenu() {
@@ -1049,12 +969,16 @@ export function SettingsWindow() {
     <section className="settings-shell settings-shell-single">
       <div className="settings-topbar" onMouseDown={beginWindowDrag}>
         <div className="settings-brand">
-          <img src={appIcon} alt="AI Translate 图标" /><div><strong>AI Translate</strong></div>
+          <img src={appIcon} alt="Duuink 图标" /><div><strong>Duuink</strong></div>
         </div>
         <div className="settings-window-actions">
           <button type="button" className="settings-window-button settings-minimize-button"
             onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)} aria-label="最小化" title="最小化"><Icon name="minimize" /></button>
-          <button type="button" className="settings-close-button" onClick={() => void nativeInvoke("hide_settings_window")}
+          <button type="button" className="settings-close-button" onClick={() => {
+            flushProviderAutoSaves();
+            void flushPreferenceUpdates().catch(() => undefined);
+            void nativeInvoke("hide_settings_window");
+          }}
             aria-label="关闭设置" title="关闭设置"><Icon name="close" /></button>
         </div>
       </div>

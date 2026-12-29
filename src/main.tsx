@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 const App = React.lazy(() => import("./WindowApp").then((module) => ({ default: module.WindowApp })));
 const Float = React.lazy(() => import("./windows/SelectionFloat").then((module) => ({ default: module.SelectionFloat })));
 
@@ -9,7 +10,11 @@ document.documentElement.dataset.window = "__TAURI_INTERNALS__" in window
   : "main";
 
 try {
-  const stored = JSON.parse(window.localStorage.getItem("ai-translate-appearance") ?? "null") as {
+  const stored = JSON.parse(
+    window.localStorage.getItem("duuink-appearance")
+      ?? window.localStorage.getItem("ai-translate-appearance")
+      ?? "null",
+  ) as {
     themeMode?: "light" | "dark" | "system";
     accentColor?: "blue" | "purple" | "green" | "orange" | "rose";
     sourceFontSize?: number;
@@ -32,8 +37,10 @@ try {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <React.Suspense fallback={null}>
-      {document.documentElement.dataset.window === "selection-float" ? <Float /> : <App />}
-    </React.Suspense>
+    <ErrorBoundary>
+      <React.Suspense fallback={null}>
+        {document.documentElement.dataset.window === "selection-float" ? <Float /> : <App />}
+      </React.Suspense>
+    </ErrorBoundary>
   </React.StrictMode>,
 );

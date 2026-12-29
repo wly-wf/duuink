@@ -11,7 +11,8 @@ use windows::{
 };
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const VALUE_NAME: PCWSTR = w!("AI Translate");
+const VALUE_NAME: PCWSTR = w!("Duuink");
+const LEGACY_VALUE_NAME: PCWSTR = w!("AI Translate");
 
 fn startup_command(path: &Path) -> Result<Vec<u16>, String> {
     let mut command = vec![b'"' as u16];
@@ -62,6 +63,8 @@ pub fn set_autostart(enabled: bool) -> Result<bool, String> {
         // Delete only this application's value, preserving other startup apps.
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, VALUE_NAME) }
     };
+    // Clean up any legacy Run entry from before the rename to avoid duplicates.
+    let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, LEGACY_VALUE_NAME) };
     if !enabled && status == ERROR_FILE_NOT_FOUND {
         return Ok(false);
     }
@@ -75,9 +78,9 @@ mod tests {
 
     #[test]
     fn quotes_paths_with_spaces_and_unicode() {
-        let command = startup_command(Path::new(r"C:\翻译工具\AI Translate.exe")).unwrap();
+        let command = startup_command(Path::new(r"C:\翻译工具\Duuink.exe")).unwrap();
         assert_eq!(String::from_utf16(&command[..command.len() - 1]).unwrap(),
-            "\"C:\\翻译工具\\AI Translate.exe\"");
+            "\"C:\\翻译工具\\Duuink.exe\"");
         assert_eq!(command.last(), Some(&0));
     }
 

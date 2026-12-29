@@ -58,12 +58,12 @@ export const PROJECT_LINKS = [
   {
     id: "repository",
     title: "GitHub 开源仓库",
-    url: "https://github.com/wly-wf/ai_translate",
+    url: "https://github.com/wly-wf/duuink",
   },
   {
     id: "issues",
     title: "GitHub Issues",
-    url: "https://github.com/wly-wf/ai_translate/issues",
+    url: "https://github.com/wly-wf/duuink/issues",
   },
 ] as const;
 
@@ -79,14 +79,14 @@ export const SETTINGS_PROVIDERS: SettingsProvider[] = [
   {
     id: "deepseek",
     vendor: "DeepSeek",
-    model: "deepseek-v4-flash",
+    model: "deepseek-flash",
     baseUrl: "https://api.deepseek.com",
     mark: "D",
   },
   {
     id: "xiaomi",
     vendor: "Xiaomi MiMo",
-    model: "mimo-v2.5-pro",
+    model: "mimo-v2.6-pro",
     baseUrl: "https://api.xiaomimimo.com",
     mark: "M",
   },

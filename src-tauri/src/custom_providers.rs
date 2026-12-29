@@ -1,5 +1,6 @@
 //! Persistent custom-provider identities, including the legacy `openai` slot.
-use crate::{account_entry, provider_keyring_entry, KeyringError};
+use crate::{account_entry, provider_keyring_entry};
+use keyring::Error as KeyringError;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 

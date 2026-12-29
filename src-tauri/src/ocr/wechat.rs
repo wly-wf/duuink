@@ -119,7 +119,7 @@ fn recognize_with_helper(paths: &Paths, image: &super::screenshot::Image, helper
     if image.width <= 0 || image.height <= 0 || pixels > 12_000_000 || pixels * 4 != image.pixels.len() as i64 {
         return Err("截图过大或尺寸无效，请缩小选区。".into());
     }
-    let file = std::env::temp_dir().join(format!("ai-translate-ocr-{}-{}.bmp", std::process::id(),
+    let file = std::env::temp_dir().join(format!("duuink-ocr-{}-{}.bmp", std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
     let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&file).map_err(|e| e.to_string())?;
     let cleanup = TemporaryImage(file.clone());
@@ -185,15 +185,17 @@ struct Api {
 }
 struct Callback { api: Api, send: mpsc::SyncSender<(u32, Vec<u8>)> }
 unsafe extern "C" fn on_push(id: u32, info: *const c_void, user: Ptr) {
-    if info.is_null() || user.is_null() { return; }
-    let callback = &*(user as *const Callback); let mut size = 0;
-    let data = (callback.api.read)(info, &mut size);
-    if !data.is_null() && size <= 2_000_000 {
-        if id == 10001 || id == 10011 {
-            let _ = callback.send.try_send((id, std::slice::from_raw_parts(data.cast::<u8>(), size as usize).to_vec()));
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if info.is_null() || user.is_null() { return; }
+        let callback = &*(user as *const Callback); let mut size = 0;
+        let data = (callback.api.read)(info, &mut size);
+        if !data.is_null() && size <= 2_000_000 {
+            if id == 10001 || id == 10011 {
+                let _ = callback.send.try_send((id, std::slice::from_raw_parts(data.cast::<u8>(), size as usize).to_vec()));
+            }
         }
-    }
-    (callback.api.remove_read)(info);
+        (callback.api.remove_read)(info);
+    }));
 }
 unsafe extern "C" fn on_connect(_connected: bool, _user: Ptr) {}
 unsafe extern "C" fn on_event(_user: Ptr) {}
@@ -341,13 +343,13 @@ mod tests {
         assert!(recognize_with_helper(&paths, &crate::ocr::screenshot::Image { width: 1, height: 1, pixels: vec![] }, Path::new("missing")).is_err());
     }
     #[test]
-    #[ignore = "Explicit local test: requires installed WeChat 4.x and a built translator.exe; no translation API"]
+    #[ignore = "Explicit local test: requires installed WeChat 4.x and a built Duuink.exe; no translation API"]
     fn installed_wechat_reads_mixed_sample() {
         let paths = detect().expect("WeChat OCR must be installed");
         let helper = std::env::var_os("WECHAT_OCR_TEST_EXE").map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug/translator.exe"));
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug/Duuink.exe"));
         let temporary_files = || fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|entry| entry.path())
-            .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("ai-translate-ocr-{}-", std::process::id())))
+            .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("duuink-ocr-{}-", std::process::id())))
             .collect::<std::collections::BTreeSet<_>>();
         let before = temporary_files();
         // Unit-test executables do not implement main's helper dispatch. Run the

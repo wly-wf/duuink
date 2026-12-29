@@ -1,7 +1,10 @@
 //! OpenAI-compatible protocol, response validation and translation quality policy.
-use super::{quality as translation_quality, response::{error_detail, read_json}};
+use super::{
+    quality as translation_quality,
+    response::{error_detail, format_send_error, is_retryable_transport_error, read_json},
+};
 use std::time::Duration;
-use crate::{build_http_client, ProviderTranslation, StoredProviderConfig, UserPreferences, THINKING_DISABLED};
+use crate::{shared_http_client, ProviderTranslation, StoredProviderConfig, UserPreferences, THINKING_DISABLED};
 
 pub(crate) fn disable_thinking_for_openai_compatible(provider: &str, body: &mut serde_json::Value) {
     match provider {
@@ -42,6 +45,88 @@ pub(crate) fn translation_prompt(text: &str, target: &str) -> String {
     )
 }
 
+enum ChatRequestError {
+    Send(String),
+    HttpStatus(reqwest::StatusCode, String),
+    Body(String),
+}
+
+fn remove_thinking_overrides(provider: &str, body: &mut serde_json::Value) -> bool {
+    let Some(object) = body.as_object_mut() else {
+        return false;
+    };
+    let removed_thinking = object.remove("thinking").is_some();
+    let removed_enable_thinking = object.remove("enable_thinking").is_some();
+    if (removed_thinking || removed_enable_thinking) && provider == "xiaomi" {
+        // When a model rejects disabling thinking, a tight token cap can be
+        // consumed entirely by reasoning tokens and trigger finish_reason=length.
+        object.remove("max_completion_tokens");
+        object.remove("temperature");
+    }
+    removed_thinking || removed_enable_thinking
+}
+
+fn is_thinking_param_rejection(status: reqwest::StatusCode, detail: &str) -> bool {
+    if !matches!(status.as_u16(), 400 | 422) {
+        return false;
+    }
+    let detail = detail.to_ascii_lowercase();
+    detail.contains("thinking") || detail.contains("enable_thinking")
+}
+
+async fn post_chat_completion_json(
+    client: &reqwest::Client,
+    provider: &str,
+    api_key: &str,
+    endpoint: &str,
+    body: &mut serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value, ChatRequestError> {
+    let mut retried_transport = false;
+    let mut retried_without_thinking = false;
+    loop {
+        let response = match authenticated_request(client.post(endpoint), provider, api_key, endpoint)
+            .timeout(timeout)
+            .json(body)
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                if !retried_transport && is_retryable_transport_error(&error) {
+                    retried_transport = true;
+                    continue;
+                }
+                return Err(ChatRequestError::Send(format_send_error(error)));
+            }
+        };
+
+        let status = response.status();
+        if !status.is_success() {
+            let detail = error_detail(response).await;
+            if !retried_without_thinking
+                && is_thinking_param_rejection(status, &detail)
+                && remove_thinking_overrides(provider, body)
+            {
+                retried_without_thinking = true;
+                continue;
+            }
+            return Err(ChatRequestError::HttpStatus(status, detail));
+        }
+
+        match read_json(response).await {
+            Ok(payload) => return Ok(payload),
+            Err(error) => {
+                if !retried_transport && error.retryable {
+                    retried_transport = true;
+                    continue;
+                }
+                return Err(ChatRequestError::Body(error.message));
+            }
+        }
+    }
+}
+
 pub(crate) async fn request_translation_with_config(
     provider: String,
     model: String,
@@ -51,7 +136,7 @@ pub(crate) async fn request_translation_with_config(
     target_language: crate::TargetLanguage,
 ) -> Result<ProviderTranslation, String> {
     let target = target_language.prompt_name();
-    let client = build_http_client(&preferences, Duration::from_secs(30))?;
+    let client = shared_http_client(&preferences)?;
     let endpoint = api_endpoint(&config.base_url, "chat/completions")?;
     let prompt = format!("{}\n\nFor mixed-language input, produce one coherent text in {target}. Preserve prose already in {target} where possible, making only contextual adjustments needed for fluency. Do not reverse the direction for individual sentences.", translation_prompt(&text, target));
     let mut body = serde_json::json!({
@@ -67,39 +152,39 @@ pub(crate) async fn request_translation_with_config(
         body.as_object_mut().map(|body| body.remove("model"));
     }
     for attempt in 0..=1 {
-        let response = authenticated_request(
-            client.post(&endpoint),
+        let payload = match post_chat_completion_json(
+            &client,
             &provider,
             &config.api_key,
             &endpoint,
+            &mut body,
+            Duration::from_secs(60),
         )
-        .json(&body)
-        .send()
         .await
-        .map_err(|error| format!("无法连接 {provider}：{}", error.without_url()))?;
-        let status = response.status();
-        if !status.is_success() {
-            let detail = error_detail(response).await;
-            return Ok(ProviderTranslation {
-                target_language,
-                revision: 0,
-                provider_id: provider,
-                model,
-                translation: None,
-                error: Some(format!("请求失败（{status}）：{detail}")),
-            });
-        }
-        let payload: serde_json::Value = match read_json(response).await {
+        {
             Ok(payload) => payload,
-            Err(error) => {
+            Err(ChatRequestError::Send(detail)) => {
+                return Err(format!("无法连接 {provider}：{detail}"));
+            }
+            Err(ChatRequestError::HttpStatus(status, detail)) => {
                 return Ok(ProviderTranslation {
                     target_language,
                     revision: 0,
                     provider_id: provider,
                     model,
                     translation: None,
-                    error: Some(format!("无法解析响应：{error}")),
-                })
+                    error: Some(format!("请求失败（{status}）：{detail}")),
+                });
+            }
+            Err(ChatRequestError::Body(detail)) => {
+                return Ok(ProviderTranslation {
+                    target_language,
+                    revision: 0,
+                    provider_id: provider,
+                    model,
+                    translation: None,
+                    error: Some(format!("无法解析响应：{detail}")),
+                });
             }
         };
         let translation = validated_translation_text(&payload)?;
@@ -108,7 +193,15 @@ pub(crate) async fn request_translation_with_config(
                 return Err("模型译文仍含未翻译的中文，自动纠正一次后仍未通过检查，请重试或切换模型。".to_string());
             }
             let messages = body["messages"].as_array_mut().expect("translation messages are an array");
-            messages.push(serde_json::json!({ "role": "assistant", "content": translation }));
+            let mut assistant_message = serde_json::json!({ "role": "assistant", "content": translation });
+            if let Some(reasoning) = payload
+                .pointer("/choices/0/message/reasoning_content")
+                .and_then(serde_json::Value::as_str)
+                .filter(|reasoning| !reasoning.is_empty())
+            {
+                assistant_message["reasoning_content"] = serde_json::json!(reasoning);
+            }
+            messages.push(assistant_message);
             messages.push(serde_json::json!({ "role": "user", "content": translation_quality::REPAIR_INSTRUCTION }));
             continue;
         }
@@ -265,7 +358,7 @@ pub(crate) async fn send_connection_test(
         return Err("模型名称不能为空。".to_string());
     }
 
-    let client = build_http_client(preferences, Duration::from_secs(20))?;
+    let client = shared_http_client(preferences)?;
     let mut body = serde_json::json!({
         "model": model.trim(),
         "messages": [{ "role": "user", "content": "Reply with OK only." }],
@@ -275,20 +368,22 @@ pub(crate) async fn send_connection_test(
     if uses_azure_api_key(provider, &endpoint) {
         body.as_object_mut().map(|body| body.remove("model"));
     }
-    let response = authenticated_request(client.post(&endpoint), provider, api_key, &endpoint)
-        .json(&body)
-        .send()
+    let payload = post_chat_completion_json(
+        &client,
+        provider,
+        api_key,
+        &endpoint,
+        &mut body,
+        Duration::from_secs(30),
+    )
         .await
-    .map_err(|error| format!("网络请求失败：{}", error.without_url()))?;
-
-    let status = response.status();
-    if status.is_success() {
-        let payload = read_json(response).await?;
-        validated_translation_text(&payload)?;
-        return Ok(());
-    }
-    let detail = error_detail(response).await;
-    Err(format!("请求失败（{status}）：{detail}"))
+        .map_err(|error| match error {
+            ChatRequestError::Send(detail) => format!("网络请求失败：{detail}"),
+            ChatRequestError::HttpStatus(status, detail) => format!("请求失败（{status}）：{detail}"),
+            ChatRequestError::Body(detail) => detail,
+        })?;
+    validated_translation_text(&payload)?;
+    Ok(())
 }
 
 fn modality_list_supports(entry: &serde_json::Value, keys: &[&str], modality: &str) -> Option<bool> {
@@ -330,7 +425,7 @@ pub(crate) fn parse_model_ids(payload: &serde_json::Value) -> Result<Vec<String>
         .or_else(|| payload.get("models"))
         .and_then(serde_json::Value::as_array)
         .or_else(|| payload.as_array())
-    .ok_or_else(|| "接口没有返回可识别的模型列表。".to_string())?;
+        .ok_or_else(|| "接口没有返回可识别的模型列表。".to_string())?;
     let mut models = entries.iter().filter_map(|entry| {
         let model = if let Some(model) = entry.as_str() {
             model
@@ -359,22 +454,43 @@ pub(crate) async fn fetch_models(
     preferences: &UserPreferences,
 ) -> Result<Vec<String>, String> {
     let endpoint = api_endpoint(base_url, "models")?;
-    let client = build_http_client(preferences, Duration::from_secs(20))?;
-    let response = authenticated_request(client.get(&endpoint), provider, api_key, &endpoint)
-        .send()
-        .await
-        .map_err(|error| format!("获取模型列表失败：{}", error.without_url()))?;
+    let client = shared_http_client(preferences)?;
+    let mut retried_transport = false;
+    loop {
+        let response = match authenticated_request(client.get(&endpoint), provider, api_key, &endpoint)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                if !retried_transport && is_retryable_transport_error(&error) {
+                    retried_transport = true;
+                    continue;
+                }
+                return Err(format!("获取模型列表失败：{}", format_send_error(error)));
+            }
+        };
 
-    let status = response.status();
-    if !status.is_success() {
-        if matches!(status.as_u16(), 401 | 403) {
-            return Err(format!("获取模型列表失败（{status}）：接口需要 API Key，请填写后重试。"));
+        let status = response.status();
+        if !status.is_success() {
+            if matches!(status.as_u16(), 401 | 403) {
+                return Err(format!("获取模型列表失败（{status}）：接口需要 API Key，请填写后重试。"));
+            }
+            let detail = error_detail(response).await;
+            return Err(format!("获取模型列表失败（{status}）：{detail}"));
         }
-        let detail = error_detail(response).await;
-        return Err(format!("获取模型列表失败（{status}）：{detail}"));
+        match read_json(response).await {
+            Ok(payload) => return parse_model_ids(&payload),
+            Err(error) => {
+                if !retried_transport && error.retryable {
+                    retried_transport = true;
+                    continue;
+                }
+                return Err(error.message);
+            }
+        }
     }
-    let payload = read_json(response).await?;
-    parse_model_ids(&payload)
 }
 
 #[cfg(test)]
@@ -391,4 +507,3 @@ pub(crate) fn is_cjk_character(character: char) -> bool {
             | '\u{20000}'..='\u{2FA1F}'
     )
 }
-

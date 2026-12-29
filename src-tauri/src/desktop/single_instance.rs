@@ -12,12 +12,12 @@ impl Drop for InstanceGuard {
 }
 
 pub(crate) fn acquire() -> Result<Option<InstanceGuard>, String> {
-    let handle = unsafe { CreateMutexW(None, false, w!("Local\\AITranslate.Desktop.Instance")) }
+    let handle = unsafe { CreateMutexW(None, false, w!("Local\\Duuink.Desktop.Instance")) }
         .map_err(|error| format!("无法检查运行实例：{error}"))?;
     let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     let guard = InstanceGuard(handle);
     if exists {
-        if let Ok(window) = unsafe { FindWindowW(None, w!("AI Translate")) } {
+        if let Ok(window) = unsafe { FindWindowW(None, w!("Duuink")) } {
             unsafe { let _ = ShowWindow(window, SW_RESTORE); let _ = SetForegroundWindow(window); }
         }
         return Ok(None);

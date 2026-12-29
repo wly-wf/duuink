@@ -65,7 +65,7 @@ const DEFAULT_USER_PREFERENCES: UserPreferences = {
 function initialUserPreferences() {
   if (typeof window === "undefined") return DEFAULT_USER_PREFERENCES;
   try {
-    const stored = JSON.parse(window.localStorage.getItem("ai-translate-appearance") ?? "null") as Partial<UserPreferences> | null;
+    const stored = JSON.parse(window.localStorage.getItem("duuink-appearance") ?? window.localStorage.getItem("ai-translate-appearance") ?? "null") as Partial<UserPreferences> | null;
     if (!stored) return DEFAULT_USER_PREFERENCES;
     return normalizePreferences({
       themeMode: stored.themeMode, accentColor: stored.accentColor,
@@ -132,7 +132,7 @@ function normalizePreferences(stored: unknown, base: UserPreferences): UserPrefe
 
 export async function nativeInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauriDesktop()) {
-    throw new Error("当前页面运行在普通浏览器中。请关闭此页面，并使用 `npm.cmd run tauri dev` 打开的 AI Translate 桌面窗口。");
+    throw new Error("当前页面运行在普通浏览器中。请关闭此页面，并使用 `npm.cmd run tauri dev` 打开的 Duuink 桌面窗口。");
   }
   return invoke<T>(command, args);
 }
@@ -215,7 +215,8 @@ export function useUserPreferences() {
         }).catch(() => undefined);
       }
       try {
-        window.localStorage.setItem("ai-translate-appearance", JSON.stringify({
+        window.localStorage.removeItem("ai-translate-appearance");
+        window.localStorage.setItem("duuink-appearance", JSON.stringify({
           themeMode: preferences.themeMode,
           accentColor: preferences.accentColor,
           sourceFontSize: preferences.sourceFontSize,

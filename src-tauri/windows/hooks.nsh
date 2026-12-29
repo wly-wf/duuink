@@ -1,6 +1,8 @@
 !macro NSIS_HOOK_PREINSTALL
-  ; Close the resident tray app and any helper subprocesses before replacing files.
+  ; Close the resident tray app (including legacy binary name on upgrade) and any helper subprocesses before replacing files.
   nsExec::Exec 'taskkill /IM "${MAINBINARYNAME}.exe" /F /T'
+  Pop $0
+  nsExec::Exec 'taskkill /IM "translator.exe" /F /T'
   Pop $0
 !macroend
 

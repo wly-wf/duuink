@@ -1,10 +1,10 @@
-# AI Translate
+# Duuink
 
 面向 Windows 11 的开源桌面 AI 翻译工具。选中文本后点击悬浮按钮，即可查看多个模型的翻译结果；也可以手动输入文本，使用快速翻译。
 
 基于 **Tauri 2 · Rust · React 19 · TypeScript** 构建，支持自备 API Key 和 OpenAI 兼容接口。
 
-> Windows 安装版（NSIS `*-setup.exe`）在 [Releases](https://github.com/wly-wf/ai_translate/releases) 发布。本项目不提供 API Key 或免费模型额度。
+> Windows 安装版（NSIS `*-setup.exe`）在 [Releases](https://github.com/wly-wf/duuink/releases) 发布。本项目不提供 API Key 或免费模型额度。
 
 ## 功能
 
@@ -33,7 +33,7 @@
 
 应用依赖 Microsoft Edge WebView2 Runtime。Windows 11 通常已包含该组件；如果系统缺失，安装程序会自动引导安装 [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)。
 
-从 Releases 下载 Windows x64 安装包（`AI Translate_<版本>_x64-setup.exe`），按向导安装即可（默认仅当前用户安装，无需管理员权限）。程序启动后常驻系统托盘；左键点击托盘图标打开快速翻译，右键点击进入设置或退出。覆盖安装新版本会自动关闭后台进程并保留已保存的配置、凭据与 OCR 组件；卸载时会自动清理开机自启项，勾选“删除应用数据”还会同时清理本地缓存、RapidOCR 组件及 Windows 凭据管理器中的本应用凭据。
+从 Releases 下载 Windows x64 安装包（`Duuink_<版本>_x64-setup.exe`），按向导安装即可（默认仅当前用户安装，无需管理员权限）。程序启动后常驻系统托盘；左键点击托盘图标打开快速翻译，右键点击进入设置或退出。覆盖安装新版本会自动关闭后台进程并保留已保存的配置、凭据与 OCR 组件；卸载时会自动清理开机自启项，勾选“删除应用数据”还会同时清理本地缓存、RapidOCR 组件及 Windows 凭据管理器中的本应用凭据。
 
 首次使用：
 
@@ -65,8 +65,8 @@
 ### 从源码运行
 
 ```powershell
-git clone https://github.com/wly-wf/ai_translate.git
-cd ai_translate
+git clone https://github.com/wly-wf/duuink.git
+cd duuink
 npm ci
 npm run tauri -- dev
 ```
@@ -81,7 +81,7 @@ npm run tauri -- dev
 npm run tauri -- build
 ```
 
-NSIS 安装包输出在 `src-tauri/target/release/bundle/nsis/`（例如 `AI Translate_0.1.0_x64-setup.exe`），安装/卸载钩子位于 `src-tauri/windows/hooks.nsh`。目标系统缺失 WebView2 时会由安装器自动引导下载安装 Microsoft Edge WebView2 Runtime。
+NSIS 安装包输出在 `src-tauri/target/release/bundle/nsis/`（例如 `Duuink_0.1.0_x64-setup.exe`），安装/卸载钩子位于 `src-tauri/windows/hooks.nsh`。目标系统缺失 WebView2 时会由安装器自动引导下载安装 Microsoft Edge WebView2 Runtime。
 
 默认构建未进行 Windows 代码签名，下载后可能出现发布者或 SmartScreen 提示。如需签名，请参考 [Tauri 的 Windows 签名说明](https://v2.tauri.app/distribute/sign/windows/)，并在签名后计算最终安装包的哈希。程序内「关于」页面包含开源许可和第三方图标声明。
 
@@ -112,7 +112,9 @@ src/
 src-tauri/
   src/
     main.rs               进程入口（GUI 与辅助子进程分发）
-    lib.rs                窗口、托盘、凭据与 Tauri 命令编排
+    lib.rs                窗口、托盘与 Tauri 命令编排
+    config.rs             用户偏好、代理配置与 Windows 凭据存储
+    logging.rs            本地滚动日志、Panic 捕获与启动错误提示
     custom_providers.rs   自定义供应商持久化
     desktop/              原生边框、布局、快捷键、系统字体、自启与单实例
     ocr/                  截图选区、微信 OCR 与 RapidOCR 集成
@@ -157,7 +159,7 @@ src-tauri/
 
 ## 反馈与贡献
 
-欢迎通过 [Issues](https://github.com/wly-wf/ai_translate/issues) 提交问题或建议，也欢迎提交 Pull Request。提交前请先查看是否已有相同问题，并描述复现步骤与预期行为。
+欢迎通过 [Issues](https://github.com/wly-wf/duuink/issues) 提交问题或建议，也欢迎提交 Pull Request。提交前请先查看是否已有相同问题，并描述复现步骤与预期行为。
 
 报告问题时请提供 Windows 版本、应用版本、复现步骤、预期与实际表现，以及必要的截图。提交截图或日志前请移除 API Key、代理密码和私人文本。修改代码后请运行相关检查；涉及划词或窗口交互的修改，还需要在 Windows 桌面进行手动验证。
 
@@ -166,7 +168,7 @@ src-tauri/
 1. 同步 `package.json`、`src-tauri/Cargo.toml` 与 `src-tauri/tauri.conf.json` 中的版本号。
 2. 运行上面的自动化检查，并在干净的 Windows 11 环境中验证可执行文件及主要功能。
 3. 构建 NSIS 安装包，在干净的 Windows 11 环境中验证首次安装、覆盖升级、卸载（含清理自启与可选清理数据/凭据）及主要功能；如使用代码签名，对主程序与安装包签名后计算最终安装包的 SHA-256 哈希。
-4. 在 [Releases](https://github.com/wly-wf/ai_translate/releases) 发布安装包、版本说明和已知限制。此仓库目前没有配置自动更新，后续版本可通过运行新版安装程序覆盖升级。
+4. 在 [Releases](https://github.com/wly-wf/duuink/releases) 发布安装包、版本说明和已知限制。此仓库目前没有配置自动更新，后续版本可通过运行新版安装程序覆盖升级。
 
 ## 许可证
 

@@ -393,8 +393,8 @@ export function MainWindow() {
   return <main className="app-shell">
     <header className="titlebar" onMouseDown={beginWindowDrag} onMouseUp={finishWindowDrag}>
       <div className="titlebar-start">
-        <img className="app-icon" src={appIcon} alt="AI Translate 翻译图标" />
-        <span className="app-name">AI Translate</span>
+        <img className="app-icon" src={appIcon} alt="Duuink 翻译图标" />
+        <span className="app-name">Duuink</span>
       </div>
       <div className="titlebar-actions">
         <button className="titlebar-icon-button" type="button" disabled={screenshotPhase !== "idle"}
