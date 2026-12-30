@@ -102,6 +102,10 @@ describe("MainWindow copy translation action", () => {
 
     await screen.findByRole("button", { name: "复制 DeepSeek 的 deepseek-chat 译文" });
 
+    // Titlebar shows only the app mark without app-name text; divider aligns to card width.
+    expect(container.querySelector(".app-name")).toBeNull();
+    expect(container.querySelector(".translation-divider")).toBeInTheDocument();
+
     // Source text is shown once at the top rather than duplicated per model.
     expect(container.querySelectorAll(".translation-source-section")).toHaveLength(1);
     expect(container.querySelectorAll(".source:not(.text-measure)")).toHaveLength(1);

@@ -546,40 +546,38 @@ export function MainWindow() {
 
   return (
     <TooltipProvider delayDuration={280}>
-      <main className="app-shell flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
-        <header
-          className="titlebar flex h-11 shrink-0 select-none items-center justify-between gap-2 border-b border-border bg-sidebar/80 px-3.5"
-          onMouseDown={beginWindowDrag}
-          onMouseUp={finishWindowDrag}
-        >
-          <div className="titlebar-start flex min-w-0 items-center gap-2">
+      <div className="floating-window-frame h-full w-full p-[10px]">
+        <main className="app-shell flex h-full w-full flex-col overflow-hidden rounded-[20px] border border-border-strong/75 bg-canvas text-foreground shadow-[var(--shadow-floating-window)] dark:border-white/[0.11] dark:ring-1 dark:ring-inset dark:ring-white/[0.04]">
+          <header
+            className="titlebar flex h-10 shrink-0 select-none items-center justify-between gap-2 bg-canvas px-3.5"
+            onMouseDown={beginWindowDrag}
+            onMouseUp={finishWindowDrag}
+          >
+          <div className="titlebar-start flex min-w-0 items-center">
             <BrandMark
-              className="app-icon size-[18px] shrink-0 text-foreground opacity-90"
+              className="app-icon size-[18px] shrink-0 text-foreground"
               ariaLabel="Duuink 翻译图标"
             />
-            <span className="app-name max-w-[120px] truncate text-[13.5px] font-semibold tracking-tight text-foreground">
-              Duuink
-            </span>
           </div>
           <div className="titlebar-actions flex items-center gap-0.5">
             <ActionTooltip label={`截图翻译（${screenshotShortcut}）`}>
               <button
-                className="titlebar-icon-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                className="titlebar-icon-button inline-grid size-7 place-items-center rounded-[7px] text-foreground/72 transition-[color,background-color,transform] duration-150 hover:bg-accent hover:text-foreground active:scale-[0.94] disabled:pointer-events-none disabled:opacity-40"
                 type="button"
                 disabled={screenshotPhase !== "idle"}
                 aria-label="截图翻译"
                 onClick={() => void nativeInvoke<void>("screenshot_translate").catch((error) => setNotice(String(error)))}
               >
-                <Scan className="ui-icon size-[15px]" strokeWidth={1.5} aria-hidden="true" />
+                <Scan className="ui-icon size-[15px]" strokeWidth={1.6} aria-hidden="true" />
               </button>
             </ActionTooltip>
             <ActionTooltip label={quickTranslateVisible ? "返回悬浮翻译" : "快速翻译"}>
               <button
                 className={cn(
-                  "titlebar-quick-action inline-grid size-7 place-items-center rounded-[7px] transition-[color,background-color,border-color,box-shadow] duration-150",
+                  "titlebar-quick-action inline-grid size-7 place-items-center rounded-[7px] transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.94]",
                   quickTranslateVisible
-                    ? "is-active bg-card text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    ? "is-active bg-card text-foreground shadow-[var(--shadow-control)] ring-1 ring-border-strong/75"
+                    : "text-foreground/72 hover:bg-accent hover:text-foreground",
                 )}
                 type="button"
                 onClick={toggleQuickTranslate}
@@ -591,10 +589,10 @@ export function MainWindow() {
             <ActionTooltip label={keepOnTop ? "取消置顶" : "置顶"}>
               <button
                 className={cn(
-                  "titlebar-icon-button titlebar-pin inline-grid size-7 place-items-center rounded-[7px] transition-[color,background-color,border-color,box-shadow] duration-150",
+                  "titlebar-icon-button titlebar-pin inline-grid size-7 place-items-center rounded-[7px] transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.94]",
                   keepOnTop
-                    ? "is-active bg-card text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    ? "is-active bg-card text-foreground shadow-[var(--shadow-control)] ring-1 ring-border-strong/75"
+                    : "text-foreground/72 hover:bg-accent hover:text-foreground",
                 )}
                 type="button"
                 onClick={() => setKeepOnTop(!keepOnTop)}
@@ -606,7 +604,7 @@ export function MainWindow() {
             </ActionTooltip>
             <ActionTooltip label="设置">
               <button
-                className="titlebar-icon-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
+                className="titlebar-icon-button inline-grid size-7 place-items-center rounded-[7px] text-foreground/72 transition-[color,background-color,transform] duration-150 hover:bg-accent hover:text-foreground active:scale-[0.94]"
                 type="button"
                 onClick={() => void nativeInvoke("open_settings_window").catch((error) => setNotice(String(error)))}
                 aria-label="更多操作"
@@ -614,10 +612,10 @@ export function MainWindow() {
                 <Icon name="menu" />
               </button>
             </ActionTooltip>
-            <Separator orientation="vertical" className="mx-1 h-3.5" />
+            <Separator orientation="vertical" className="mx-1 h-3.5 bg-border-strong/80" />
             <ActionTooltip label="最小化">
               <button
-                className="titlebar-icon-button titlebar-minimize inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
+                className="titlebar-icon-button titlebar-minimize inline-grid size-7 place-items-center rounded-[7px] text-foreground/72 transition-[color,background-color,transform] duration-150 hover:bg-accent hover:text-foreground active:scale-[0.94]"
                 type="button"
                 onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)}
                 aria-label="最小化"
@@ -627,7 +625,7 @@ export function MainWindow() {
             </ActionTooltip>
             <ActionTooltip label="关闭翻译窗口">
               <button
-                className="titlebar-icon-button titlebar-close inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors duration-150 hover:bg-destructive/10 hover:text-destructive"
+                className="titlebar-icon-button titlebar-close inline-grid size-7 place-items-center rounded-[7px] text-foreground/72 transition-[color,background-color,transform] duration-150 hover:bg-destructive/10 hover:text-destructive active:scale-[0.94]"
                 type="button"
                 onClick={() => void nativeInvoke("hide_window")}
                 aria-label="关闭"
@@ -640,24 +638,24 @@ export function MainWindow() {
 
         <section
           className={cn(
-            "content flex flex-1 flex-col overflow-y-auto",
+            "content flex flex-1 flex-col overflow-y-auto bg-canvas",
             quickTranslateVisible
-              ? "quick-content overflow-y-hidden bg-canvas p-3.5"
+              ? "quick-content overflow-y-hidden px-2.5 pb-2.5 pt-1"
               : screenshotPhase === "idle" && result
-                ? "bg-canvas p-0"
-                : "bg-background px-4 py-3.5",
+                ? "p-0"
+                : "px-4 py-3.5",
           )}
         >
           {quickTranslateVisible ? (
-            <div className="quick-translate-page flex flex-1 flex-col gap-3">
+            <div className="quick-translate-page flex flex-1 flex-col gap-2.5">
               {!hasApiKey && <ProviderSetupNotice onOpenError={setNotice} />}
-              <Card className="input-card flex flex-1 flex-col overflow-hidden transition-[color,background-color,border-color,box-shadow] duration-150 focus-within:border-foreground/35 focus-within:ring-[3px] focus-within:ring-ring/15">
+              <Card className="input-card flex flex-1 flex-col overflow-hidden rounded-[11px] transition-[color,background-color,border-color,box-shadow] duration-150 focus-within:border-foreground/35 focus-within:ring-[3px] focus-within:ring-ring/15">
                 <textarea
                   autoComplete="off"
                   id="translation-input"
                   aria-label="输入文本"
                   className={cn(
-                    "min-h-[120px] w-full flex-1 resize-none border-0 bg-transparent px-4 py-3.5 text-foreground placeholder:text-muted-foreground/55 focus:outline-none",
+                    "min-h-[120px] w-full flex-1 resize-none border-0 bg-transparent px-4 py-3.5 text-[var(--source-ink)] placeholder:text-foreground/45 focus:outline-none",
                     text.trim() && !containsCjk(text) ? "is-english translation-english" : "is-chinese",
                     /[A-Za-z]/.test(text) && "is-mixed-language",
                   )}
@@ -686,13 +684,13 @@ export function MainWindow() {
                     ariaLabel="选择翻译模型"
                     disabled={!quickTranslateChoices.length}
                   />
-                  <span className="character-count shrink-0 text-[11px] tabular-nums text-muted-foreground/75">
+                  <span className="character-count shrink-0 text-[11px] tabular-nums text-foreground/60">
                     {text.length} 字符
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {text.trim() && !loading && (
-                    <kbd className="hidden items-center rounded-[5px] border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground/80 shadow-[0_1px_0_rgba(48,40,30,0.08)] sm:inline-flex">
+                    <kbd className="hidden items-center rounded-[5px] border border-border-strong/75 bg-card px-1.5 py-0.5 font-mono text-[10px] font-medium text-foreground/70 shadow-[0_1px_0_rgba(48,40,30,0.08)] sm:inline-flex">
                       Ctrl+Enter
                     </kbd>
                   )}
@@ -716,17 +714,17 @@ export function MainWindow() {
             </Card>
           </div>
         ) : screenshotPhase !== "idle" ? (
-          <div className="notice flex items-center gap-2 py-3 text-[13px] text-muted-foreground" role="status">
-            <Loader2 className="size-4 animate-spin text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+          <div className="notice flex items-center gap-2 py-3 text-[13px] text-foreground/72" role="status">
+            <Loader2 className="size-4 animate-spin text-foreground/70" strokeWidth={1.6} aria-hidden="true" />
             <span>{screenshotPhase === "recognizing" ? "正在本地识别截图文字…" : "正在准备截图翻译…"}</span>
           </div>
         ) : result ? (
           <div className="translation-result flex flex-col">
             <section
-              className="translation-source-section group relative border-b border-border bg-surface-subtle px-4 py-3"
+              className="translation-source-section group relative bg-canvas px-3.5 pb-3.5 pt-1"
               aria-label="原文"
             >
-              <div className="text-line pr-7 opacity-85">
+              <div className="text-line pr-7">
                 <ExpandableText
                   kind="source"
                   text={normalizeSourceText(result.source)}
@@ -737,10 +735,10 @@ export function MainWindow() {
                 <button
                   type="button"
                   className={cn(
-                    "source-copy-button absolute right-2.5 top-2.5 inline-grid size-6 place-items-center rounded-[6px] transition-[opacity,color,background-color,transform] duration-150 active:scale-90",
+                    "source-copy-button absolute right-2.5 top-0.5 inline-grid size-6 place-items-center rounded-[6px] transition-[opacity,color,background-color,transform] duration-150 active:scale-90",
                     copiedSource
                       ? "bg-emerald-500/12 text-emerald-700 opacity-100 ring-1 ring-inset ring-emerald-500/20 dark:text-emerald-400"
-                      : "text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100",
+                      : "text-foreground/68 opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100",
                   )}
                   aria-label={copiedSource ? "已复制原文" : "复制原文"}
                   onClick={() => void copySourceText(normalizeSourceText(result.source))}
@@ -748,13 +746,15 @@ export function MainWindow() {
                   {copiedSource ? (
                     <Check className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
                   ) : (
-                    <Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    <Copy className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
                   )}
                 </button>
               </ActionTooltip>
             </section>
 
-            <div className="provider-list space-y-2.5 px-3.5 py-3">
+            <div className="translation-divider mx-2.5 h-px bg-border-strong/75" aria-hidden="true" />
+
+            <div className="provider-list space-y-2.5 px-2.5 pb-2.5 pt-3">
               {result.results.map((providerResult) => {
                 const providerDefinition = runtimeProvider(providerResult.providerId) ?? activeProvider;
                 const provider = { ...providerDefinition, model: providerResult.model || providerDefinition.model };
@@ -769,20 +769,20 @@ export function MainWindow() {
                 return (
                   <article
                     className={cn(
-                      "provider-card is-active overflow-hidden rounded-xl border border-border bg-card shadow-[var(--shadow-card)] transition-[border-color] duration-150 hover:border-border-strong/80",
+                      "provider-card is-active overflow-hidden rounded-[11px] border border-border-strong/65 bg-card shadow-[var(--shadow-card)] transition-[border-color] duration-150 hover:border-border-strong",
                       isOpen && "is-open",
                     )}
                     key={resultKey}
                   >
                     <div
                       className={cn(
-                        "provider-card-header flex items-center justify-between gap-1 bg-surface-subtle/50 px-3 py-2",
-                        isOpen && "border-b border-border/70",
+                        "provider-card-header flex items-center justify-between gap-1 bg-card px-3.5",
+                        isOpen ? "pb-1.5 pt-2.5" : "py-2.5",
                       )}
                     >
                       <button
                         type="button"
-                        className="provider-header -ml-1 flex min-w-0 flex-1 items-center gap-2 rounded-[6px] px-1 py-0.5 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
+                        className="provider-header -ml-1 flex min-w-0 flex-1 items-center gap-2 rounded-[6px] px-1 py-0.5 text-left text-foreground/78 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
                         onClick={() =>
                           setExpandedProviderIds((ids) =>
                             isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey],
@@ -792,7 +792,7 @@ export function MainWindow() {
                       >
                         <ProviderIcon provider={provider} size="xs" />
                         <span className="provider-heading min-w-0 flex-1 truncate">
-                          <strong className="block truncate text-xs font-medium text-foreground/85">
+                          <strong className="block truncate text-xs font-medium text-foreground/78">
                             {provider.model}/{provider.vendor}
                           </strong>
                         </span>
@@ -804,7 +804,7 @@ export function MainWindow() {
                               "provider-copy-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] transition-[color,background-color,transform] duration-120 active:scale-90",
                               isCopied
                                 ? "bg-emerald-500/12 text-emerald-700 ring-1 ring-inset ring-emerald-500/20 dark:text-emerald-400"
-                                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                                : "text-foreground/68 hover:bg-accent hover:text-foreground",
                             )}
                             type="button"
                             aria-label={isCopied ? "已复制译文" : `复制 ${provider.vendor} 的 ${provider.model} 译文`}
@@ -813,14 +813,14 @@ export function MainWindow() {
                             {isCopied ? (
                               <Check className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
                             ) : (
-                              <Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                              <Copy className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
                             )}
                           </button>
                         </ActionTooltip>
                       )}
                       <ActionTooltip label={switching ? "正在切换翻译方向…" : directionLabel}>
                         <button
-                          className="provider-direction-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90 disabled:pointer-events-none disabled:opacity-35"
+                          className="provider-direction-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-foreground/68 transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90 disabled:pointer-events-none disabled:opacity-35"
                           type="button"
                           aria-label={`${provider.vendor} 的 ${provider.model}：${directionLabel}`}
                           aria-busy={switching}
@@ -835,14 +835,14 @@ export function MainWindow() {
                         >
                           <Languages
                             className={cn("size-3.5", switching && "animate-pulse text-foreground")}
-                            strokeWidth={1.5}
+                            strokeWidth={1.6}
                             aria-hidden="true"
                           />
                         </button>
                       </ActionTooltip>
                       <ActionTooltip label="重新翻译">
                         <button
-                          className="provider-refresh-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90 disabled:pointer-events-none disabled:opacity-35"
+                          className="provider-refresh-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-foreground/68 transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90 disabled:pointer-events-none disabled:opacity-35"
                           type="button"
                           onClick={() => void refreshModel(providerResult.providerId, providerResult.model)}
                           disabled={(!providerResult.translation && !providerResult.error) || refreshing}
@@ -854,7 +854,7 @@ export function MainWindow() {
                         </button>
                       </ActionTooltip>
                       <button
-                        className="provider-collapse-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90"
+                        className="provider-collapse-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-foreground/68 transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90"
                         type="button"
                         onClick={() =>
                           setExpandedProviderIds((ids) =>
@@ -866,7 +866,7 @@ export function MainWindow() {
                       >
                         <ChevronDown
                           className={cn("size-3.5 transition-transform duration-150 ease-[var(--ease-spring)]", !isOpen && "-rotate-90")}
-                          strokeWidth={1.5}
+                          strokeWidth={1.6}
                           aria-hidden="true"
                         />
                       </button>
@@ -874,7 +874,7 @@ export function MainWindow() {
 
                     {isOpen && (
                       <div
-                        className="provider-body px-3.5 py-3"
+                        className="provider-body px-3.5 pb-3.5 pt-0.5"
                         aria-busy={!providerResult.translation && !providerResult.error && loading}
                       >
                         <div className="text-line translation-line">
@@ -893,18 +893,18 @@ export function MainWindow() {
                             <div
                               className={cn(
                                 "provider-placeholder flex items-center gap-2 text-[13px]",
-                                providerResult.error ? "text-destructive" : "text-muted-foreground",
+                                providerResult.error ? "text-destructive" : "text-foreground/70",
                               )}
                               role="status"
                               aria-live="polite"
                             >
                               {!providerResult.error && loading ? (
-                                <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" strokeWidth={1.6} aria-hidden="true" />
+                                <Loader2 className="size-3.5 shrink-0 animate-spin text-foreground/68" strokeWidth={1.6} aria-hidden="true" />
                               ) : (
                                 <span
                                   className={cn(
                                     "placeholder-dot inline-block size-1.5 shrink-0 rounded-full",
-                                    providerResult.error ? "bg-destructive" : "bg-muted-foreground/50",
+                                    providerResult.error ? "bg-destructive" : "bg-foreground/45",
                                   )}
                                   aria-hidden="true"
                                 />
@@ -923,13 +923,13 @@ export function MainWindow() {
         ) : (
           <div className="floating-empty-state flex flex-1 flex-col items-center justify-center px-6 py-8 text-center">
             <div
-              className="floating-empty-mark mb-4 inline-grid size-11 place-items-center rounded-2xl border border-border bg-card text-muted-foreground shadow-[var(--shadow-card)]"
+              className="floating-empty-mark mb-4 inline-grid size-11 place-items-center rounded-2xl border border-border-strong/65 bg-card text-foreground/72 shadow-[var(--shadow-card)]"
               aria-hidden="true"
             >
               <QuickTranslateIcon />
             </div>
             <h1 className="mb-1 text-[15px] font-semibold tracking-tight text-foreground">选中文本即可翻译</h1>
-            <p className="hint max-w-[260px] text-xs leading-relaxed text-muted-foreground">
+            <p className="hint max-w-[260px] text-xs leading-relaxed text-foreground/68">
               点击选区旁的悬浮按钮开始翻译
             </p>
           </div>
@@ -937,14 +937,14 @@ export function MainWindow() {
         {notice &&
           !(quickTranslateVisible && !hasApiKey && notice === NO_ENABLED_PROVIDER_NOTICE) &&
           (notice === NO_ENABLED_PROVIDER_NOTICE ? (
-            <div className={cn(screenshotPhase === "idle" && result ? "mx-3.5 mb-3" : "mt-3")}>
+            <div className={cn(screenshotPhase === "idle" && result ? "mx-2.5 mb-2.5" : "mt-3")}>
               <ProviderSetupNotice onOpenError={setNotice} />
             </div>
           ) : (
             <p
               className={cn(
-                "notice rounded-[10px] border border-border bg-surface-subtle px-3.5 py-2.5 text-xs text-muted-foreground",
-                screenshotPhase === "idle" && result ? "mx-3.5 mb-3" : "mt-3",
+                "notice rounded-[10px] border border-border-strong/65 bg-surface-subtle px-3.5 py-2.5 text-xs text-foreground/75",
+                screenshotPhase === "idle" && result ? "mx-2.5 mb-2.5" : "mt-3",
               )}
               role="status"
             >
@@ -953,6 +953,7 @@ export function MainWindow() {
           ))}
         </section>
       </main>
+      </div>
     </TooltipProvider>
   );
 }

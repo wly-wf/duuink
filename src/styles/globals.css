@@ -50,6 +50,7 @@
   --shadow-control-hover: var(--shadow-control-hover);
   --shadow-input-inset: var(--shadow-input-inset);
   --shadow-float: var(--shadow-float);
+  --shadow-floating-window: var(--shadow-floating-window);
 }
 
 :root {
@@ -92,19 +93,22 @@
   --shadow-control-hover: 0 2px 4px rgba(48, 40, 30, 0.075), 0 1px 2px rgba(48, 40, 30, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.85);
   --shadow-input-inset: inset 0 1px 2px rgba(44, 36, 26, 0.045);
   --shadow-float: 0 16px 40px -8px rgba(44, 36, 26, 0.13), 0 4px 14px -2px rgba(44, 36, 26, 0.055), 0 0 0 1px rgba(48, 40, 30, 0.04);
+  --shadow-floating-window: 0 4px 12px -2px rgba(34, 28, 22, 0.14), 0 1px 4px rgba(34, 28, 22, 0.07);
+  --window-resize-inset: 0px;
 
   /* Motion rhythm tokens */
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-tactile: cubic-bezier(0.32, 0.72, 0, 1);
 
   /* Typography & user preferences */
+  --source-ink: #24211e;
+  --translation-ink: #11100e;
   --source-font-size: 14px;
   --translation-font-size: 16px;
   --chinese-content-font: "Source Sans 3", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Segoe UI", "Microsoft YaHei", sans-serif;
   --english-content-font: "Source Sans 3", "Segoe UI", "Noto Sans SC", "Microsoft YaHei", sans-serif;
 
   color: var(--foreground);
-  background-color: var(--background);
   font-family: var(--font-sans);
 }
 
@@ -139,11 +143,14 @@
   --ring: rgba(217, 142, 94, 0.28);
 
   --brand-accent: #dc8e5e;
+  --source-ink: #e5e2dc;
+  --translation-ink: #faf8f5;
   --shadow-card: inset 0 1px 0 rgba(255, 248, 240, 0.05), 0 1px 3px rgba(0, 0, 0, 0.32);
   --shadow-control: inset 0 1px 0 rgba(255, 248, 240, 0.075), 0 1px 2px rgba(0, 0, 0, 0.34);
   --shadow-control-hover: inset 0 1px 0 rgba(255, 248, 240, 0.11), 0 2px 5px rgba(0, 0, 0, 0.42);
   --shadow-input-inset: inset 0 1px 2px rgba(0, 0, 0, 0.24);
   --shadow-float: inset 0 1px 0 rgba(255, 248, 240, 0.08), 0 22px 48px -10px rgba(0, 0, 0, 0.66), 0 6px 16px rgba(0, 0, 0, 0.38);
+  --shadow-floating-window: 0 5px 14px -2px rgba(0, 0, 0, 0.56), 0 1px 4px rgba(0, 0, 0, 0.36);
 
   color-scheme: dark;
 }
@@ -180,6 +187,14 @@
   :root[data-theme="dark"] ::selection {
     background-color: rgba(217, 135, 86, 0.28);
   }
+}
+
+/* Unlayered so it always overrides @layer base on both light & dark themes. */
+:root[data-window="main"],
+:root[data-window="main"] body,
+:root[data-window="main"] #root {
+  --window-resize-inset: 10px;
+  background-color: transparent;
 }
 
 /* Global macOS-inspired thin scrollbars (no native Windows up/down arrows) */
@@ -247,10 +262,12 @@
 }
 
 .text-content.source {
+  color: var(--source-ink);
   font-size: var(--source-font-size);
   line-height: 1.55;
 }
 .text-content.translation {
+  color: var(--translation-ink);
   font-size: var(--translation-font-size);
   line-height: 1.65;
 }
@@ -293,7 +310,7 @@
   bottom: 0;
   height: 24px;
   pointer-events: none;
-  background: linear-gradient(180deg, transparent, var(--surface-subtle) 88%);
+  background: linear-gradient(180deg, transparent, var(--canvas) 88%);
 }
 .translation-expandable.is-overflowing:not(.is-expanded)::after {
   content: "";

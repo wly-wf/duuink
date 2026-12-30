@@ -13,14 +13,14 @@ export type ResizeDirection =
   | "SouthEast";
 
 const RESIZE_HANDLES: { direction: ResizeDirection; className: string }[] = [
-  { direction: "North", className: "inset-x-2 top-0 h-[4px] cursor-ns-resize z-[70]" },
-  { direction: "South", className: "inset-x-2 bottom-0 h-[4px] cursor-ns-resize z-[70]" },
-  { direction: "West", className: "inset-y-2 left-0 w-[4px] cursor-ew-resize z-[70]" },
-  { direction: "East", className: "inset-y-2 right-0 w-[4px] cursor-ew-resize z-[70]" },
-  { direction: "NorthWest", className: "left-0 top-0 size-2.5 cursor-nwse-resize z-[71]" },
-  { direction: "NorthEast", className: "right-0 top-0 size-2.5 cursor-nesw-resize z-[71]" },
-  { direction: "SouthWest", className: "bottom-0 left-0 size-2.5 cursor-nesw-resize z-[71]" },
-  { direction: "SouthEast", className: "bottom-0 right-0 size-2.5 cursor-nwse-resize z-[71]" },
+  { direction: "North", className: "left-[calc(var(--window-resize-inset)+12px)] right-[calc(var(--window-resize-inset)+12px)] top-[var(--window-resize-inset)] h-[5px] cursor-ns-resize z-[70]" },
+  { direction: "South", className: "left-[calc(var(--window-resize-inset)+12px)] right-[calc(var(--window-resize-inset)+12px)] bottom-[var(--window-resize-inset)] h-[5px] cursor-ns-resize z-[70]" },
+  { direction: "West", className: "top-[calc(var(--window-resize-inset)+12px)] bottom-[calc(var(--window-resize-inset)+12px)] left-[var(--window-resize-inset)] w-[5px] cursor-ew-resize z-[70]" },
+  { direction: "East", className: "top-[calc(var(--window-resize-inset)+12px)] bottom-[calc(var(--window-resize-inset)+12px)] right-[var(--window-resize-inset)] w-[5px] cursor-ew-resize z-[70]" },
+  { direction: "NorthWest", className: "left-[var(--window-resize-inset)] top-[var(--window-resize-inset)] size-3 cursor-nwse-resize z-[71]" },
+  { direction: "NorthEast", className: "right-[var(--window-resize-inset)] top-[var(--window-resize-inset)] size-3 cursor-nesw-resize z-[71]" },
+  { direction: "SouthWest", className: "bottom-[var(--window-resize-inset)] left-[var(--window-resize-inset)] size-3 cursor-nesw-resize z-[71]" },
+  { direction: "SouthEast", className: "bottom-[var(--window-resize-inset)] right-[var(--window-resize-inset)] size-3 cursor-nwse-resize z-[71]" },
 ];
 
 /**

@@ -958,7 +958,7 @@ export function ExpandableText({
         <button
           type="button"
           className={cn(
-            "text-expand-button relative z-10 mt-1 inline-flex h-5 w-full items-center justify-center rounded-[5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+            "text-expand-button relative z-10 mt-1 inline-flex h-5 w-full items-center justify-center rounded-[5px] text-foreground/68 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
             `${kind}-expand-button`,
           )}
           aria-label={expanded ? `收起完整${textLabel}` : `展开完整${textLabel}`}

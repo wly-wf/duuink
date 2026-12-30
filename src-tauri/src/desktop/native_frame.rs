@@ -6,6 +6,13 @@ fn is_standard_window(label: &str) -> bool {
     STANDARD_WINDOW_LABELS.contains(&label)
 }
 
+/// The floating translation window uses a transparent host surface so CSS can
+/// render softer, anti-aliased custom corner radii (> Windows 11's fixed 8px
+/// DWMWCP_ROUND) paired with a concentric soft drop shadow.
+fn is_floating_rounded_window(label: &str) -> bool {
+    label == "main"
+}
+
 pub(crate) fn standard_window_background(dark: bool) -> Color {
     if dark {
         Color(23, 22, 21, 255)
@@ -259,6 +266,46 @@ unsafe extern "system" fn standard_frame_subclass_proc(
 }
 
 #[cfg(target_os = "windows")]
+fn apply_windows_floating_rounded_frame(window: &WebviewWindow, dark: bool) -> Result<(), String> {
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    };
+
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    apply_windows_window_icons(hwnd);
+
+    let border_color = DWMWA_COLOR_NONE;
+    let corner_preference = DWMWCP_DONOTROUND;
+    let immersive_dark = i32::from(dark);
+
+    unsafe {
+        // Keep DWM from clipping the transparent shadow gutter to 8px or
+        // painting a native border around the transparent HWND.
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            std::ptr::from_ref(&border_color).cast(),
+            std::mem::size_of_val(&border_color) as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            std::ptr::from_ref(&corner_preference).cast(),
+            std::mem::size_of_val(&corner_preference) as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            std::ptr::from_ref(&immersive_dark).cast(),
+            std::mem::size_of_val(&immersive_dark) as u32,
+        );
+    }
+
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
 fn apply_windows_custom_frame(window: &WebviewWindow, dark: bool) -> Result<(), String> {
     use windows::Win32::{
         Graphics::Dwm::{
@@ -435,8 +482,13 @@ pub(crate) fn update_standard_window_appearance(
         ));
     }
 
+    let background = if is_floating_rounded_window(window.label()) {
+        Color(0, 0, 0, 0)
+    } else {
+        standard_window_background(dark)
+    };
     window
-        .set_background_color(Some(standard_window_background(dark)))
+        .set_background_color(Some(background))
         .map_err(|error| error.to_string())?;
     window
         .set_theme(if follow_system {
@@ -473,12 +525,19 @@ pub(crate) fn configure_standard_window_frame(
         ));
     }
 
+    let floating_rounded = is_floating_rounded_window(window.label());
     window
         .set_decorations(false)
         .map_err(|error| error.to_string())?;
-    window.set_shadow(true).map_err(|error| error.to_string())?;
     window
-        .set_background_color(Some(standard_window_background(dark)))
+        .set_shadow(!floating_rounded)
+        .map_err(|error| error.to_string())?;
+    window
+        .set_background_color(Some(if floating_rounded {
+            Color(0, 0, 0, 0)
+        } else {
+            standard_window_background(dark)
+        }))
         .map_err(|error| error.to_string())?;
     window
         .set_theme(if follow_system {
@@ -493,7 +552,12 @@ pub(crate) fn configure_standard_window_frame(
         let native_window = window.clone();
         window
             .run_on_main_thread(move || {
-                if let Err(error) = apply_windows_custom_frame(&native_window, dark) {
+                let result = if floating_rounded {
+                    apply_windows_floating_rounded_frame(&native_window, dark)
+                } else {
+                    apply_windows_custom_frame(&native_window, dark)
+                };
+                if let Err(error) = result {
                     eprintln!("Could not apply the custom Windows frame: {error}");
                 }
             })
@@ -517,15 +581,18 @@ mod tests {
     }
 
     #[test]
-    fn main_window_keeps_native_shadow_for_the_custom_frame() {
+    fn main_window_uses_transparent_floating_rounded_shell() {
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
         let main = &config["app"]["windows"][0];
 
         assert_eq!(main["label"], "main");
         assert_eq!(main["decorations"], false);
-        assert_eq!(main["shadow"], true);
-        assert_eq!(main["transparent"], false);
+        assert_eq!(main["shadow"], false);
+        assert_eq!(main["transparent"], true);
+        assert!(is_floating_rounded_window("main"));
+        assert!(!is_floating_rounded_window("settings"));
+        assert!(!is_floating_rounded_window("add-provider"));
     }
 
     #[test]
