@@ -113,7 +113,6 @@ export function PreferencesSettingsPage({
             </div>
             <InlineSelect
               ariaLabel="新任务默认翻译方向"
-              showCheck={false}
               className="w-full shrink-0 @sm:w-[clamp(156px,26%,220px)]"
               value={{ auto: "智能中英互译", zh: "始终译成中文", en: "始终译成英文" }[translationDirection]}
               options={["智能中英互译", "始终译成中文", "始终译成英文"]}
@@ -197,7 +196,6 @@ export function PreferencesSettingsPage({
             </div>
             <InlineSelect
               ariaLabel="默认 OCR"
-              showCheck={false}
               className="w-full shrink-0 @sm:w-[clamp(156px,26%,220px)]"
               value={defaultOcrEngine === "rapidocr" ? "RapidOCR" : "微信 OCR"}
               options={["微信 OCR", "RapidOCR"]}

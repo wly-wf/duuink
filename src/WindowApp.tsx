@@ -30,7 +30,7 @@ export function WindowApp() {
   else content = <MainWindow />;
 
   return (
-    <TooltipProvider delayDuration={350}>
+    <TooltipProvider delayDuration={280}>
       {content}
       <WindowResizeHandles />
     </TooltipProvider>

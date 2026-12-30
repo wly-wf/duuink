@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ExternalLink, FolderOpen } from "lucide-react";
+import { ChevronDown, ExternalLink, FolderOpen } from "lucide-react";
 import { nativeInvoke } from "../hooks/useUserPreferences";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -125,23 +125,39 @@ export function OcrSettings() {
               className={cn("ocr-status-badge", status.wechatAvailable && "is-ready")}
               role="status"
             >
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  loading
+                    ? "animate-pulse bg-muted-foreground/60"
+                    : status.wechatAvailable
+                      ? "bg-emerald-500"
+                      : "bg-muted-foreground/45",
+                )}
+                aria-hidden="true"
+              />
               {loading ? "检测中…" : status.wechatAvailable ? "已配置" : "未配置"}
             </Badge>
           </div>
           <Button
             variant="outline"
             size="sm"
-            className="secondary font-normal"
+            className={cn("secondary gap-1 font-normal", configOpen && "border-border-strong bg-accent/70")}
             aria-label="配置微信 OCR"
             aria-expanded={configOpen}
             aria-controls="wechat-ocr-config"
             onClick={() => setConfigOpen((value) => !value)}
           >
-            {configOpen ? "收起配置" : "配置"}
+            <span>{configOpen ? "收起配置" : "配置"}</span>
+            <ChevronDown
+              className={cn("size-3.5 text-muted-foreground transition-transform duration-150 ease-[var(--ease-spring)]", configOpen && "rotate-180")}
+              strokeWidth={1.6}
+              aria-hidden="true"
+            />
           </Button>
         </div>
         {configOpen && (
-          <div className="wechat-ocr-path space-y-2.5 border-t border-border bg-surface-subtle/85 px-4 py-3.5" id="wechat-ocr-config">
+          <div className="wechat-ocr-path space-y-2.5 border-t border-border bg-surface-subtle/85 px-4 py-3.5 animate-in fade-in-0 slide-in-from-top-1 duration-150" id="wechat-ocr-config">
             <label htmlFor="wechat-ocr-path" className="block text-xs font-medium text-muted-foreground">
               微信 4.x 程序或安装目录
             </label>
@@ -214,23 +230,39 @@ export function OcrSettings() {
               className={cn("ocr-status-badge", status.installed && "is-ready")}
               role="status"
             >
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  loading
+                    ? "animate-pulse bg-muted-foreground/60"
+                    : status.installed
+                      ? "bg-emerald-500"
+                      : "bg-muted-foreground/45",
+                )}
+                aria-hidden="true"
+              />
               {loading ? "检测中…" : status.installed ? "已配置" : "未配置"}
             </Badge>
           </div>
           <Button
             variant="outline"
             size="sm"
-            className="secondary font-normal"
+            className={cn("secondary gap-1 font-normal", rapidConfigOpen && "border-border-strong bg-accent/70")}
             aria-label="配置 RapidOCR"
             aria-expanded={rapidConfigOpen}
             aria-controls="rapid-ocr-config"
             onClick={() => setRapidConfigOpen((value) => !value)}
           >
-            {rapidConfigOpen ? "收起配置" : "配置"}
+            <span>{rapidConfigOpen ? "收起配置" : "配置"}</span>
+            <ChevronDown
+              className={cn("size-3.5 text-muted-foreground transition-transform duration-150 ease-[var(--ease-spring)]", rapidConfigOpen && "rotate-180")}
+              strokeWidth={1.6}
+              aria-hidden="true"
+            />
           </Button>
         </div>
         {rapidConfigOpen && (
-          <div className="wechat-ocr-path rapid-ocr-config border-t border-border bg-surface-subtle/85 px-4 py-3.5" id="rapid-ocr-config">
+          <div className="wechat-ocr-path rapid-ocr-config border-t border-border bg-surface-subtle/85 px-4 py-3.5 animate-in fade-in-0 slide-in-from-top-1 duration-150" id="rapid-ocr-config">
             <div className="rapid-ocr-config-row flex flex-wrap items-center justify-between gap-3">
               <a
                 className="rapid-ocr-download-link inline-flex min-w-[180px] flex-1 items-center gap-1 truncate text-xs text-muted-foreground underline decoration-border underline-offset-4 transition-colors hover:text-foreground aria-disabled:pointer-events-none aria-disabled:opacity-50"

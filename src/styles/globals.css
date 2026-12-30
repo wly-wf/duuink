@@ -47,6 +47,8 @@
   --color-ring: var(--ring);
   --shadow-card: var(--shadow-card);
   --shadow-control: var(--shadow-control);
+  --shadow-control-hover: var(--shadow-control-hover);
+  --shadow-input-inset: var(--shadow-input-inset);
   --shadow-float: var(--shadow-float);
 }
 
@@ -85,9 +87,15 @@
   --brand-accent: #cf7d4b;
 
   /* Light warm-tinted tactile elevation tokens */
-  --shadow-card: 0 1px 2px rgba(48, 40, 30, 0.032), 0 0 0 1px rgba(48, 40, 30, 0.016);
-  --shadow-control: 0 1px 2px rgba(48, 40, 30, 0.045), 0 1px 1px rgba(48, 40, 30, 0.02);
-  --shadow-float: 0 14px 36px -6px rgba(44, 36, 26, 0.105), 0 4px 12px -2px rgba(44, 36, 26, 0.048);
+  --shadow-card: 0 1px 2px rgba(48, 40, 30, 0.036), 0 0 0 1px rgba(48, 40, 30, 0.018);
+  --shadow-control: 0 1px 2px rgba(48, 40, 30, 0.055), 0 1px 1px rgba(48, 40, 30, 0.028), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --shadow-control-hover: 0 2px 4px rgba(48, 40, 30, 0.075), 0 1px 2px rgba(48, 40, 30, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --shadow-input-inset: inset 0 1px 2px rgba(44, 36, 26, 0.045);
+  --shadow-float: 0 16px 40px -8px rgba(44, 36, 26, 0.13), 0 4px 14px -2px rgba(44, 36, 26, 0.055), 0 0 0 1px rgba(48, 40, 30, 0.04);
+
+  /* Motion rhythm tokens */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-tactile: cubic-bezier(0.32, 0.72, 0, 1);
 
   /* Typography & user preferences */
   --source-font-size: 14px;
@@ -131,9 +139,11 @@
   --ring: rgba(217, 142, 94, 0.28);
 
   --brand-accent: #dc8e5e;
-  --shadow-card: inset 0 1px 0 rgba(255, 248, 240, 0.045), 0 1px 3px rgba(0, 0, 0, 0.30);
-  --shadow-control: inset 0 1px 0 rgba(255, 248, 240, 0.06), 0 1px 2px rgba(0, 0, 0, 0.32);
-  --shadow-float: inset 0 1px 0 rgba(255, 248, 240, 0.065), 0 20px 44px -8px rgba(0, 0, 0, 0.60), 0 4px 12px rgba(0, 0, 0, 0.36);
+  --shadow-card: inset 0 1px 0 rgba(255, 248, 240, 0.05), 0 1px 3px rgba(0, 0, 0, 0.32);
+  --shadow-control: inset 0 1px 0 rgba(255, 248, 240, 0.075), 0 1px 2px rgba(0, 0, 0, 0.34);
+  --shadow-control-hover: inset 0 1px 0 rgba(255, 248, 240, 0.11), 0 2px 5px rgba(0, 0, 0, 0.42);
+  --shadow-input-inset: inset 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-float: inset 0 1px 0 rgba(255, 248, 240, 0.08), 0 22px 48px -10px rgba(0, 0, 0, 0.66), 0 6px 16px rgba(0, 0, 0, 0.38);
 
   color-scheme: dark;
 }
@@ -276,7 +286,15 @@
   max-height: calc(var(--translation-font-size) * 1.65 * 8.2);
   overflow: hidden;
 }
-.source-expandable.is-overflowing:not(.is-expanded)::after,
+.source-expandable.is-overflowing:not(.is-expanded)::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 24px;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, var(--surface-subtle) 88%);
+}
 .translation-expandable.is-overflowing:not(.is-expanded)::after {
   content: "";
   position: absolute;
@@ -284,7 +302,7 @@
   bottom: 0;
   height: 24px;
   pointer-events: none;
-  background: linear-gradient(180deg, transparent, var(--background) 88%);
+  background: linear-gradient(180deg, transparent, var(--card) 88%);
 }
 
 @keyframes duuink-fade-in {
@@ -340,10 +358,28 @@
   animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes duuink-pulse-dot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+.shortcut-recording-dot {
+  animation: duuink-pulse-dot 1.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .translation-reveal,
-  .shortcut-input-caret {
+  .shortcut-input-caret,
+  .shortcut-recording-dot {
     animation: none !important;
+  }
+  .segmented-control-indicator {
+    transition: none !important;
   }
   ::view-transition-old(root),
   ::view-transition-new(root) {

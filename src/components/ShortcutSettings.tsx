@@ -31,8 +31,8 @@ function ShortcutKeycaps({ shortcut }: { shortcut: string }) {
     <span className="inline-flex items-center gap-1">
       {parts.map((part, index) => (
         <span key={`${part}-${index}`} className="inline-flex items-center gap-1">
-          {index > 0 && <span className="text-[11px] text-muted-foreground/70">+</span>}
-          <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-[6px] border border-border-strong bg-surface-subtle px-1.5 font-mono text-[11.5px] font-medium text-foreground shadow-[0_1px_0_rgba(0,0,0,0.08)] dark:shadow-[0_1px_0_rgba(0,0,0,0.45)]">
+          {index > 0 && <span className="text-[11px] text-muted-foreground/65">+</span>}
+          <kbd className="inline-flex h-[25px] min-w-[25px] items-center justify-center rounded-[6px] border border-border-strong bg-card px-1.5 font-mono text-[11.5px] font-medium text-foreground shadow-[0_1.5px_0_rgba(48,40,30,0.12),inset_0_1px_0_rgba(255,255,255,0.75)] dark:bg-surface-subtle dark:shadow-[0_1.5px_0_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,248,240,0.08)]">
             {part}
           </kbd>
         </span>
@@ -144,10 +144,10 @@ function ShortcutSetting({
           <button
             type="button"
             className={cn(
-              "shortcut-record-button inline-flex h-8 min-w-[72px] items-center justify-center rounded-lg px-2 transition-all duration-150 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-45",
+              "shortcut-record-button inline-flex h-[34px] min-w-[78px] items-center justify-center rounded-lg px-2.5 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease-tactile)] active:scale-[0.975] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/28 disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100",
               recording
-                ? "border border-foreground/40 bg-accent ring-[3px] ring-ring/15"
-                : "border border-transparent hover:bg-accent",
+                ? "border border-brand-accent/70 bg-brand-accent/10 text-foreground ring-[3px] ring-brand-accent/16"
+                : "border border-border/80 bg-surface-subtle/60 hover:border-border-strong hover:bg-accent/70",
             )}
             aria-label={`设置${label}快捷键`}
             disabled={busy}
@@ -187,17 +187,27 @@ function ShortcutSetting({
               );
             }}
           >
-            {recording ? <span className="shortcut-input-caret" aria-hidden="true" /> : <ShortcutKeycaps shortcut={shortcut} />}
+            {recording ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <span className="shortcut-recording-dot size-1.5 rounded-full bg-brand-accent" aria-hidden="true" />
+                <span>按下快捷键…</span>
+                <span className="shortcut-input-caret sr-only" aria-hidden="true" />
+              </span>
+            ) : (
+              <ShortcutKeycaps shortcut={shortcut} />
+            )}
           </button>
           <button
             type="button"
-            className="provider-refresh-button shortcut-reset-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+            className="provider-refresh-button shortcut-reset-button group inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-[color,background-color,transform] duration-150 hover:bg-accent hover:text-foreground active:scale-90 disabled:pointer-events-none disabled:opacity-30"
             aria-label={preference === "selectionShortcut" ? "恢复默认" : `恢复${label}默认快捷键`}
             title="恢复默认"
             disabled={busy || shortcut === defaultShortcut}
             onClick={() => void save(defaultShortcut)}
           >
-            <ModelRefreshIcon />
+            <span className="transition-transform duration-200 ease-[var(--ease-spring)] group-hover:-rotate-45">
+              <ModelRefreshIcon />
+            </span>
           </button>
         </div>
       </div>

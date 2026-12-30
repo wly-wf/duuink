@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  ChevronUp,
   CircleAlert,
   Cpu,
   Eye,
@@ -112,7 +111,7 @@ export function useDialogLifecycle(
     if (!open) return;
     const focusFrame = window.requestAnimationFrame(() => initialFocusRef.current?.focus());
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCloseRef.current();
+      if (event.key === "Escape" && !event.defaultPrevented) onCloseRef.current();
     };
     document.addEventListener("keydown", closeOnEscape);
     return () => {
@@ -137,9 +136,11 @@ export function ApiKeyInput({
   required?: boolean;
 }) {
   const [visible, setVisible] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   return (
     <div className="api-key-input-wrap relative flex items-center">
       <Input
+        ref={inputRef}
         autoComplete="off"
         id={id}
         value={value}
@@ -147,17 +148,37 @@ export function ApiKeyInput({
         type={visible ? "text" : "password"}
         placeholder={placeholder}
         required={required}
-        className="pr-8"
+        className={cn(
+          "font-mono text-[12.5px] tracking-[0.01em] placeholder:font-sans placeholder:text-[13px] placeholder:tracking-normal",
+          value ? "pr-14" : "pr-8",
+        )}
       />
-      <button
-        type="button"
-        className="api-key-toggle absolute right-1.5 inline-grid size-6 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-        onClick={() => setVisible((current) => !current)}
-        aria-label={visible ? "隐藏 API Key" : "显示 API Key"}
-        title={visible ? "隐藏 API Key" : "显示 API Key"}
-      >
-        {visible ? <EyeOff className="size-3.5" strokeWidth={1.5} /> : <Eye className="size-3.5" strokeWidth={1.5} />}
-      </button>
+      <div className="absolute right-1.5 flex items-center gap-0.5">
+        {value && (
+          <button
+            type="button"
+            className="api-key-clear inline-grid size-6 place-items-center rounded-[6px] text-muted-foreground/75 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
+            onClick={() => {
+              onChange("");
+              inputRef.current?.focus();
+            }}
+            aria-label="清空 API Key"
+            title="清空"
+          >
+            <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        )}
+        <button
+          type="button"
+          className="api-key-toggle inline-grid size-6 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
+          onClick={() => setVisible((current) => !current)}
+          aria-label={visible ? "隐藏 API Key" : "显示 API Key"}
+          aria-pressed={visible}
+          title={visible ? "隐藏 API Key" : "显示 API Key"}
+        >
+          {visible ? <EyeOff className="size-3.5" strokeWidth={1.5} /> : <Eye className="size-3.5" strokeWidth={1.5} />}
+        </button>
+      </div>
     </div>
   );
 }
@@ -182,6 +203,11 @@ export function ModelPicker({
   variant?: "outline" | "ghost";
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const selectedChoice = choices.find((choice) => choice.id === value) ?? null;
   const providerForChoice = (choice: ModelChoice) => {
     const provider = settingsProvider(choice.providerId);
@@ -189,22 +215,96 @@ export function ModelPicker({
   };
   const selectedProvider = selectedChoice ? providerForChoice(selectedChoice) : null;
   const isDisabled = disabled || choices.length === 0;
+  const showSearch = choices.length >= 6;
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredChoices = normalizedQuery
+    ? choices.filter((choice) => {
+        const provider = providerForChoice(choice);
+        const label = `${choice.model} ${provider?.vendor ?? choice.vendor}`.toLowerCase();
+        return label.includes(normalizedQuery);
+      })
+    : choices;
+
+  useEffect(() => {
+    if (!open) {
+      setQuery("");
+      return;
+    }
+    const selectedIdx = filteredChoices.findIndex((choice) => choice.id === value);
+    setActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
+  }, [open]);
+
+  useEffect(() => {
+    if (activeIndex >= filteredChoices.length) {
+      setActiveIndex(Math.max(0, filteredChoices.length - 1));
+    }
+  }, [activeIndex, filteredChoices.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    optionRefs.current[activeIndex]?.scrollIntoView?.({ block: "nearest" });
+  }, [open, activeIndex]);
+
+  function selectChoice(choice: ModelChoice) {
+    onChange(choice);
+    setOpen(false);
+    triggerRef.current?.focus();
+  }
+
+  function handleMenuKeyDown(event: React.KeyboardEvent) {
+    if (!filteredChoices.length) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (query) setQuery("");
+        else {
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
+      }
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((index) => (index + 1) % filteredChoices.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((index) => (index - 1 + filteredChoices.length) % filteredChoices.length);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setActiveIndex(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setActiveIndex(filteredChoices.length - 1);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const target = filteredChoices[activeIndex];
+      if (target) selectChoice(target);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      if (query) setQuery("");
+      else {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    }
+  }
 
   return (
     <Popover open={open} onOpenChange={(nextOpen) => { if (!isDisabled) setOpen(nextOpen); }}>
       <div className={cn("model-picker relative min-w-0", open && "is-open")}>
         <PopoverTrigger asChild>
           <button
+            ref={triggerRef}
             className={cn(
-              "model-picker-trigger inline-flex max-w-full items-center gap-2 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50",
+              "model-picker-trigger inline-flex max-w-full items-center gap-2 text-left transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease-tactile)] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/28 disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100",
               variant === "ghost"
                 ? cn(
                     "h-7 rounded-[7px] px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground",
                     open && "bg-accent text-foreground",
                   )
                 : cn(
-                    "h-[34px] rounded-lg border border-input bg-card px-2.5 text-[13px] text-foreground shadow-[var(--shadow-control)] hover:border-border-strong",
-                    open && "border-foreground/40 ring-[3px] ring-ring/15",
+                    "h-[34px] rounded-lg border border-input bg-card px-2.5 text-[13px] text-foreground shadow-[var(--shadow-control)] hover:border-border-strong hover:shadow-[var(--shadow-control-hover)]",
+                    open && "border-foreground/40 ring-[3px] ring-ring/20",
                   ),
             )}
             type="button"
@@ -212,6 +312,13 @@ export function ModelPicker({
             aria-haspopup="listbox"
             aria-expanded={open}
             disabled={isDisabled}
+            onKeyDown={(event) => {
+              if (isDisabled) return;
+              if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                event.preventDefault();
+                setOpen(true);
+              }
+            }}
           >
             {selectedProvider ? (
               <ProviderIcon provider={selectedProvider} size={variant === "ghost" ? "xs" : "sm"} />
@@ -231,14 +338,18 @@ export function ModelPicker({
                     variant === "ghost" ? "text-xs text-foreground" : "text-[13px] text-foreground",
                   )}
                 >
-                  {selectedChoice.model}/{selectedProvider.vendor}
+                  {selectedChoice.model}
+                  <span className="font-normal text-muted-foreground">/{selectedProvider.vendor}</span>
                 </strong>
               ) : (
                 <strong className="truncate text-xs font-normal text-muted-foreground">未设置默认模型</strong>
               )}
             </span>
             <ChevronDown
-              className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-180")}
+              className={cn(
+                "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[var(--ease-spring)]",
+                open && "rotate-180 text-foreground",
+              )}
               strokeWidth={1.5}
               aria-hidden="true"
             />
@@ -248,42 +359,85 @@ export function ModelPicker({
           align={align === "right" ? "end" : "start"}
           side={side}
           sideOffset={6}
-          onOpenAutoFocus={(event) => event.preventDefault()}
-          className="model-picker-menu grid max-h-[240px] w-[min(288px,calc(100vw-32px))] gap-0.5 overflow-y-auto p-1.5"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            if (showSearch) searchInputRef.current?.focus();
+          }}
+          onKeyDown={handleMenuKeyDown}
+          className="model-picker-menu flex max-h-[280px] w-[min(308px,calc(100vw-32px))] flex-col p-1.5"
           role="listbox"
           aria-label={ariaLabel}
         >
-          {choices.map((choice) => {
-            const provider = providerForChoice(choice);
-            if (!provider) return null;
-            const selected = choice.id === value;
-            return (
-              <button
-                className={cn(
-                  "model-picker-option flex min-h-[34px] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-popover-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none",
-                  selected && "is-selected bg-primary-soft text-foreground",
-                )}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                key={choice.id}
-                onClick={() => {
-                  onChange(choice);
-                  setOpen(false);
+          {showSearch && (
+            <div className="relative mb-1.5 flex shrink-0 items-center">
+              <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground/80" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActiveIndex(0);
                 }}
-              >
-                <ProviderIcon provider={provider} size="xs" />
-                <span className="min-w-0 flex-1 truncate">
-                  <strong className="block truncate text-[12.5px] font-medium">
-                    {choice.model}/{provider.vendor}
-                  </strong>
-                </span>
-                {selected && (
-                  <Check className="size-3.5 shrink-0 text-foreground" strokeWidth={1.8} aria-hidden="true" />
-                )}
-              </button>
-            );
-          })}
+                placeholder="筛选模型或供应商…"
+                aria-label="筛选模型"
+                className="h-7 w-full rounded-lg border border-border bg-surface-subtle/90 pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-foreground/35 focus:bg-card focus:outline-none"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label="清空模型筛选"
+                  className="absolute right-1 inline-grid size-5 place-items-center rounded-[5px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+          <div className="grid flex-1 gap-0.5 overflow-y-auto">
+            {filteredChoices.length > 0 ? (
+              filteredChoices.map((choice, index) => {
+                const provider = providerForChoice(choice);
+                if (!provider) return null;
+                const selected = choice.id === value;
+                const active = index === activeIndex;
+                return (
+                  <button
+                    ref={(element) => { optionRefs.current[index] = element; }}
+                    className={cn(
+                      "model-picker-option flex min-h-[34px] w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-popover-foreground transition-colors duration-100 focus-visible:outline-none",
+                      selected && "is-selected bg-primary-soft text-foreground",
+                      active && !selected && "bg-accent text-foreground",
+                      !selected && !active && "hover:bg-accent/80",
+                    )}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    key={choice.id}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() => selectChoice(choice)}
+                  >
+                    <ProviderIcon provider={provider} size="xs" />
+                    <span className="min-w-0 flex-1 truncate">
+                      <strong className="block truncate text-[12.5px] font-medium text-foreground">
+                        {choice.model}
+                        <span className="font-normal text-muted-foreground">/{provider.vendor}</span>
+                      </strong>
+                    </span>
+                    {selected && (
+                      <Check className="size-3.5 shrink-0 text-foreground" strokeWidth={2} aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })
+            ) : (
+              <p className="px-3 py-5 text-center text-xs text-muted-foreground">未找到匹配的模型</p>
+            )}
+          </div>
         </PopoverContent>
       </div>
     </Popover>
@@ -312,9 +466,21 @@ export function InlineSelect({
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const typeAheadBuffer = useRef("");
+  const typeAheadTimer = useRef<number | null>(null);
   const listId = useId();
   const selectedIndex = Math.max(0, options.indexOf(value));
   const isDisabled = disabled || options.length === 0;
+
+  useEffect(() => () => {
+    if (typeAheadTimer.current !== null) window.clearTimeout(typeAheadTimer.current);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    optionRefs.current[activeIndex]?.scrollIntoView?.({ block: "nearest" });
+  }, [open, activeIndex]);
 
   function choose(option: string) {
     onChange(option);
@@ -364,6 +530,19 @@ export function InlineSelect({
               setActiveIndex(selectedIndex);
               setOpen(true);
             }
+          } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            typeAheadBuffer.current += event.key.toLowerCase();
+            if (typeAheadTimer.current !== null) window.clearTimeout(typeAheadTimer.current);
+            typeAheadTimer.current = window.setTimeout(() => {
+              typeAheadBuffer.current = "";
+            }, 600);
+            const matchIndex = options.findIndex((opt) =>
+              opt.toLowerCase().includes(typeAheadBuffer.current),
+            );
+            if (matchIndex >= 0) {
+              setActiveIndex(matchIndex);
+              if (!open) onChange(options[matchIndex]);
+            }
           }
         }}
       >
@@ -371,8 +550,8 @@ export function InlineSelect({
           <button
             ref={triggerRef}
             className={cn(
-              "inline-select-trigger flex h-[34px] w-full items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 text-[13px] font-normal text-foreground shadow-[var(--shadow-control)] transition-all duration-150 hover:border-border-strong focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/18 disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-50 disabled:shadow-none",
-              open && "border-foreground/40 ring-[3px] ring-ring/15",
+              "inline-select-trigger flex h-[34px] w-full items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 text-[13px] font-normal text-foreground shadow-[var(--shadow-control)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease-tactile)] hover:border-border-strong hover:shadow-[var(--shadow-control-hover)] active:scale-[0.985] focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/24 disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-50 disabled:shadow-none disabled:active:scale-100",
+              open && "border-foreground/40 ring-[3px] ring-ring/20",
             )}
             type="button"
             role="combobox"
@@ -385,7 +564,10 @@ export function InlineSelect({
           >
             <span className="truncate">{value}</span>
             <ChevronDown
-              className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-180")}
+              className={cn(
+                "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[var(--ease-spring)]",
+                open && "rotate-180 text-foreground",
+              )}
               strokeWidth={1.5}
               aria-hidden="true"
             />
@@ -404,12 +586,13 @@ export function InlineSelect({
         >
           {options.map((option, index) => (
             <button
+              ref={(element) => { optionRefs.current[index] = element; }}
               id={`${listId}-${index}`}
               tabIndex={-1}
               className={cn(
-                "inline-select-option flex min-h-[32px] w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-1 text-left text-[13px] text-popover-foreground transition-colors hover:bg-accent focus-visible:outline-none",
+                "inline-select-option flex min-h-[32px] w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-1 text-left text-[13px] text-popover-foreground transition-colors duration-100 hover:bg-accent focus-visible:outline-none",
                 option === value && "is-selected bg-primary-soft font-medium text-foreground",
-                index === activeIndex && option !== value && "is-active bg-accent",
+                index === activeIndex && option !== value && "is-active bg-accent text-foreground",
               )}
               type="button"
               role="option"
@@ -421,7 +604,7 @@ export function InlineSelect({
               <span className="truncate">{option}</span>
               {showCheck && option === value && (
                 <span className="inline-select-check text-foreground" aria-hidden="true">
-                  <Check className="size-3.5" strokeWidth={1.8} />
+                  <Check className="size-3.5" strokeWidth={2} />
                 </span>
               )}
             </button>
@@ -443,23 +626,92 @@ export function SegmentedControl({
   onChange: (value: string) => void;
   ariaLabel: string;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [indicator, setIndicator] = useState<{ left: number; width: number; ready: boolean } | null>(null);
+  const hasAnimatedRef = useRef(false);
+  const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value));
+
+  useLayoutEffect(() => {
+    const updateIndicator = () => {
+      const container = containerRef.current;
+      const activeButton = buttonRefs.current[selectedIndex];
+      if (!container || !activeButton) return;
+      const width = activeButton.offsetWidth;
+      if (width <= 0) return;
+      setIndicator({
+        left: activeButton.offsetLeft,
+        width,
+        ready: hasAnimatedRef.current,
+      });
+      hasAnimatedRef.current = true;
+    };
+    updateIndicator();
+    if (typeof ResizeObserver === "undefined" || !containerRef.current) return;
+    const observer = new ResizeObserver(updateIndicator);
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
+  }, [selectedIndex, options.length]);
+
+  function selectByIndex(index: number) {
+    const clamped = (index + options.length) % options.length;
+    const target = options[clamped];
+    if (!target) return;
+    onChange(target.value);
+    buttonRefs.current[clamped]?.focus();
+  }
+
   return (
     <div
-      className="segmented-control inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-[10px] bg-muted/90 p-[3px] ring-1 ring-inset ring-border/75"
+      ref={containerRef}
+      className="segmented-control relative inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-[10px] bg-muted/95 p-[3px] shadow-[var(--shadow-input-inset)] ring-1 ring-inset ring-border/80"
       role="radiogroup"
       aria-label={ariaLabel}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+          event.preventDefault();
+          selectByIndex(selectedIndex + 1);
+        } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+          event.preventDefault();
+          selectByIndex(selectedIndex - 1);
+        } else if (event.key === "Home") {
+          event.preventDefault();
+          selectByIndex(0);
+        } else if (event.key === "End") {
+          event.preventDefault();
+          selectByIndex(options.length - 1);
+        }
+      }}
     >
-      {options.map((option) => {
+      {indicator && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "segmented-control-indicator pointer-events-none absolute left-0 top-[3px] bottom-[3px] rounded-[7px] bg-card shadow-[var(--shadow-control)] ring-1 ring-border/75",
+            indicator.ready && "transition-[transform,width] duration-200 ease-[var(--ease-spring)]",
+          )}
+          style={{
+            width: `${indicator.width}px`,
+            transform: `translate3d(${indicator.left}px, 0, 0)`,
+          }}
+        />
+      )}
+      {options.map((option, index) => {
         const selected = value === option.value;
         return (
           <button
+            ref={(element) => { buttonRefs.current[index] = element; }}
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={selected ? 0 : -1}
             className={cn(
-              "inline-flex h-[28px] items-center gap-1.5 rounded-[7px] px-3 text-xs font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+              "relative z-10 inline-flex h-[28px] items-center gap-1.5 rounded-[7px] px-3 text-xs font-medium transition-[color,opacity,transform] duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
               selected
-                ? "is-selected bg-card text-foreground shadow-[var(--shadow-control)]"
+                ? cn(
+                    "is-selected text-foreground",
+                    !indicator && "bg-card shadow-[var(--shadow-control)] ring-1 ring-border/75",
+                  )
                 : "text-muted-foreground hover:text-foreground",
             )}
             key={option.value}
@@ -494,6 +746,7 @@ export function FontSizeStepper({
   ariaLabel: string;
 }) {
   const size = clampFontSize(value, limits);
+  const ratio = limits.max > limits.min ? (size - limits.min) / (limits.max - limits.min) : 0;
 
   function applySize(next: number) {
     const clamped = clampFontSize(next, limits);
@@ -518,7 +771,7 @@ export function FontSizeStepper({
 
   return (
     <div
-      className="font-size-stepper inline-flex h-[34px] shrink-0 items-center overflow-hidden rounded-lg border border-input bg-card shadow-[var(--shadow-control)] transition-all duration-150 hover:border-border-strong focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/18"
+      className="font-size-stepper inline-flex h-[34px] shrink-0 items-center gap-0.5 rounded-[9px] border border-input bg-card p-0.5 shadow-[var(--shadow-control)] transition-[color,background-color,border-color,box-shadow] duration-150 hover:border-border-strong hover:shadow-[var(--shadow-control-hover)] focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/24"
       role="spinbutton"
       aria-label={ariaLabel}
       aria-valuemin={limits.min}
@@ -529,37 +782,41 @@ export function FontSizeStepper({
       tabIndex={0}
       onKeyDown={handleKeyDown}
     >
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={`减小${ariaLabel}`}
+        title={`减小${ariaLabel}`}
+        disabled={size <= limits.min}
+        onClick={() => applySize(size - 1)}
+        className="inline-grid size-[28px] shrink-0 place-items-center rounded-[7px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:active:scale-100"
+      >
+        <Minus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+      </button>
       <span
-        className="font-size-stepper-value min-w-[50px] px-2.5 text-center text-[13px] font-medium tabular-nums text-foreground"
+        className="font-size-stepper-value relative flex h-full min-w-[50px] items-center justify-center px-1.5 text-center text-[13px] font-medium tabular-nums text-foreground select-none"
         aria-hidden="true"
       >
         {size}
         <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">px</small>
+        <span className="pointer-events-none absolute inset-x-2 bottom-[2px] h-[2px] overflow-hidden rounded-full bg-border">
+          <span
+            className="block h-full w-full origin-left rounded-full bg-brand-accent/80 transition-transform duration-150 ease-[var(--ease-spring)]"
+            style={{ transform: `scaleX(${Math.max(0.08, ratio)})` }}
+          />
+        </span>
       </span>
-      <span className="font-size-stepper-buttons flex h-full flex-col border-l border-border">
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={`增大${ariaLabel}`}
-          title={`增大${ariaLabel}`}
-          disabled={size >= limits.max}
-          onClick={() => applySize(size + 1)}
-          className="inline-grid h-1/2 w-6 place-items-center border-b border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
-        >
-          <ChevronUp className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={`减小${ariaLabel}`}
-          title={`减小${ariaLabel}`}
-          disabled={size <= limits.min}
-          onClick={() => applySize(size - 1)}
-          className="inline-grid h-1/2 w-6 place-items-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
-        >
-          <ChevronDown className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-        </button>
-      </span>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={`增大${ariaLabel}`}
+        title={`增大${ariaLabel}`}
+        disabled={size >= limits.max}
+        onClick={() => applySize(size + 1)}
+        className="inline-grid size-[28px] shrink-0 place-items-center rounded-[7px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:active:scale-100"
+      >
+        <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+      </button>
     </div>
   );
 }
@@ -766,6 +1023,14 @@ export function AvailableModelsDialog({
   onClose: () => void;
   onRetry: () => void;
 }) {
+  const [search, setSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const normalizedSearch = search.trim().toLowerCase();
+  const visibleModels = normalizedSearch
+    ? models.filter((model) => model.toLowerCase().includes(normalizedSearch))
+    : models;
+  const selectedCount = models.filter((model) => selectedModels.includes(model)).length;
+
   useDialogLifecycle(true, onClose, closeButtonRef, restoreFocusRef);
 
   return (
@@ -775,9 +1040,16 @@ export function AvailableModelsDialog({
         aria-label={`${provider.vendor} 可用模型`}
         backdropLabel="关闭可用模型窗口"
         onBackdropClick={onClose}
+        onEscapeKeyDown={(event) => {
+          if (search) {
+            event.preventDefault();
+            setSearch("");
+          }
+        }}
       >
         <DialogHeader>
-          <div className="model-dialog-heading">
+          <div className="model-dialog-heading flex items-center gap-2">
+            <ProviderIcon provider={provider} size="xs" />
             <DialogTitle asChild>
               <h2>{provider.vendor}模型</h2>
             </DialogTitle>
@@ -821,37 +1093,87 @@ export function AvailableModelsDialog({
             </Button>
           </div>
         ) : models.length > 0 ? (
-          <div
-            className="model-dialog-list grid max-h-[min(520px,calc(82vh-124px))] gap-1.5 overflow-y-auto p-3.5"
-            role="list"
-            aria-label={`${provider.vendor} 可用模型列表`}
-          >
-            {models.map((model) => {
-              const added = selectedModels.includes(model);
-              return (
-                <div
-                  className="model-dialog-option flex items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2 transition-colors hover:bg-accent/60"
-                  role="listitem"
-                  key={model}
-                >
-                  <ProviderIcon provider={provider} size="xs" />
-                  <strong className="min-w-0 flex-1 truncate text-[13px] font-normal text-foreground">
-                    {model}
-                  </strong>
-                  <Button
-                    variant={added ? "secondary" : "outline"}
-                    size="icon-sm"
-                    className={cn("model-dialog-action", added && "is-remove hover:bg-destructive/10 hover:text-destructive")}
-                    onClick={() => onToggle(model)}
-                    aria-label={added ? `移除模型 ${model}` : `添加模型 ${model}`}
-                    title={added ? "移除模型" : "添加模型"}
+          <>
+            <div className="border-b border-border/75 bg-surface-subtle/50 px-3.5 py-2.5">
+              <div className="relative flex items-center">
+                <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground/80" />
+                <Input
+                  ref={searchInputRef}
+                  autoComplete="off"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape" && search) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setSearch("");
+                    }
+                  }}
+                  placeholder="搜索模型名称…"
+                  aria-label="搜索可用模型"
+                  className={cn("h-8 rounded-lg bg-card pl-8 text-xs shadow-none", search && "pr-8")}
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch("");
+                      searchInputRef.current?.focus();
+                    }}
+                    aria-label="清空模型搜索"
+                    className="absolute right-1.5 inline-grid size-5 place-items-center rounded-[5px] text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
-                    {added ? <Minus className="size-3.5" strokeWidth={1.6} /> : <Plus className="size-3.5" strokeWidth={1.6} />}
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
+                    <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+            {visibleModels.length > 0 ? (
+              <div
+                className="model-dialog-list grid max-h-[min(460px,calc(82vh-176px))] gap-1.5 overflow-y-auto p-3.5"
+                role="list"
+                aria-label={`${provider.vendor} 可用模型列表`}
+              >
+                {visibleModels.map((model) => {
+                  const added = selectedModels.includes(model);
+                  return (
+                    <div
+                      className={cn(
+                        "model-dialog-option flex items-center gap-2.5 rounded-lg border px-3 py-2 transition-[color,background-color,border-color] duration-120",
+                        added
+                          ? "border-border-strong/70 bg-primary-soft/55"
+                          : "border-border bg-card hover:border-border-strong/70 hover:bg-accent/55",
+                      )}
+                      role="listitem"
+                      key={model}
+                    >
+                      <ProviderIcon provider={provider} size="xs" />
+                      <strong className="min-w-0 flex-1 truncate text-[13px] font-normal text-foreground">
+                        {model}
+                      </strong>
+                      <Button
+                        variant={added ? "secondary" : "outline"}
+                        size="icon-sm"
+                        className={cn(
+                          "model-dialog-action",
+                          added && "is-remove hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive",
+                        )}
+                        onClick={() => onToggle(model)}
+                        aria-label={added ? `移除模型 ${model}` : `添加模型 ${model}`}
+                        title={added ? "移除模型" : "添加模型"}
+                      >
+                        {added ? <Minus className="size-3.5" strokeWidth={1.6} /> : <Plus className="size-3.5" strokeWidth={1.6} />}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="px-6 py-10 text-center text-xs text-muted-foreground">
+                未找到包含「{search.trim()}」的模型
+              </div>
+            )}
+          </>
         ) : (
           <div className="model-dialog-empty flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
             <span className="inline-grid size-8 place-items-center rounded-full bg-muted text-muted-foreground" aria-hidden="true">
@@ -862,7 +1184,10 @@ export function AvailableModelsDialog({
           </div>
         )}
 
-        <DialogFooter>
+        <DialogFooter className="justify-between">
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {!isLoading && !fetchError && models.length > 0 ? `已选 ${selectedCount} 项` : ""}
+          </span>
           <Button size="sm" onClick={onClose}>
             {isLoading ? "隐藏" : "完成"}
           </Button>

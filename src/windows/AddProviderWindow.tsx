@@ -129,7 +129,7 @@ export function AddProviderWindow() {
   }
 
   return (
-    <TooltipProvider delayDuration={350}>
+    <TooltipProvider delayDuration={280}>
       <main className="app-shell add-provider-window-shell flex h-full w-full flex-col overflow-hidden bg-canvas text-foreground">
         <section className="settings-add-provider-page flex h-full flex-col" aria-labelledby="add-provider-title">
           <div
@@ -142,7 +142,7 @@ export function AddProviderWindow() {
             <ActionTooltip label="关闭">
               <button
                 type="button"
-                className="titlebar-icon-button titlebar-close add-provider-window-close inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                className="titlebar-icon-button titlebar-close add-provider-window-close inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-destructive/10 hover:text-destructive active:scale-[0.94]"
                 onClick={returnToSettings}
                 aria-label="关闭添加自定义供应商"
               >

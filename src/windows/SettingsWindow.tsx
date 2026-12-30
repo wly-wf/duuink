@@ -1,4 +1,4 @@
-import { AlertCircle, Minus, Pencil, Plug } from "lucide-react";
+import { AlertCircle, Minus, Pencil, Plug, X } from "lucide-react";
 import { AboutSettingsPage } from "../components/settings/AboutSettingsPage";
 import { PreferencesSettingsPage } from "../components/settings/PreferencesSettingsPage";
 import { ProxySettingsPage } from "../components/settings/ProxySettingsPage";
@@ -13,7 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { ActionTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { isCustomProvider, type SettingsProviderId, type ProviderId, type GenericProviderId } from "../lib/providerTypes";
 import { isTauriDesktop, nativeInvoke, useUserPreferences } from "../hooks/useUserPreferences";
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ProviderWrites } from "../lib/providerWrites";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
@@ -29,12 +29,10 @@ const SETTINGS_NAV_ITEMS: { page: Exclude<SettingsPage, "generic">; label: strin
   { page: "about", label: "关于" },
 ];
 
-export function SettingsWindow() {
+const SettingsTopbar = memo(function SettingsTopbar({ onClose }: { onClose: () => void }) {
   const { beginWindowDrag } = useWindowDrag();
   const [isMaximized, setIsMaximized] = useState(false);
-  useEffect(() => {
-    if (isTauriDesktop()) void nativeInvoke("settings_window_ready").catch((error) => console.error("Settings window ready failed:", error));
-  }, []);
+
   useEffect(() => {
     if (!isTauriDesktop()) return;
     let disposed = false;
@@ -57,6 +55,7 @@ export function SettingsWindow() {
       unlisten?.();
     };
   }, []);
+
   useEffect(() => {
     if (isMaximized) document.documentElement.dataset.windowMaximized = "true";
     else delete document.documentElement.dataset.windowMaximized;
@@ -64,6 +63,7 @@ export function SettingsWindow() {
       delete document.documentElement.dataset.windowMaximized;
     };
   }, [isMaximized]);
+
   function toggleMaximize() {
     void nativeInvoke<boolean>("toggle_maximize_window")
       .then((maximized) => {
@@ -71,6 +71,63 @@ export function SettingsWindow() {
       })
       .catch(() => undefined);
   }
+
+  return (
+    <div
+      className="settings-topbar col-span-2 flex h-11 select-none items-center justify-between border-b border-border bg-sidebar px-4"
+      onMouseDown={beginWindowDrag}
+      onDoubleClick={(event) => {
+        if ((event.target as HTMLElement).closest("button, input, textarea, select, a")) return;
+        toggleMaximize();
+      }}
+    >
+      <div className="settings-brand flex min-w-0 items-center gap-2">
+        <BrandMark className="app-icon size-[18px] shrink-0 text-foreground opacity-90" ariaLabel="Duuink 图标" />
+        <div className="min-w-0">
+          <strong className="block truncate text-[13.5px] font-semibold tracking-tight text-foreground">Duuink</strong>
+        </div>
+      </div>
+      <div className="settings-window-actions flex shrink-0 items-center gap-1">
+        <ActionTooltip label="最小化">
+          <button
+            type="button"
+            className="settings-window-button settings-minimize-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-[0.94]"
+            onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)}
+            aria-label="最小化"
+          >
+            <Icon name="minimize" />
+          </button>
+        </ActionTooltip>
+        <ActionTooltip label={isMaximized ? "还原" : "最大化"}>
+          <button
+            type="button"
+            className="settings-window-button settings-maximize-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-[0.94]"
+            onClick={toggleMaximize}
+            aria-label={isMaximized ? "还原窗口" : "最大化"}
+            aria-pressed={isMaximized}
+          >
+            <Icon name={isMaximized ? "restore" : "maximize"} />
+          </button>
+        </ActionTooltip>
+        <ActionTooltip label="关闭设置">
+          <button
+            type="button"
+            className="settings-close-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-destructive/10 hover:text-destructive active:scale-[0.94]"
+            onClick={onClose}
+            aria-label="关闭设置"
+          >
+            <Icon name="close" />
+          </button>
+        </ActionTooltip>
+      </div>
+    </div>
+  );
+});
+
+export function SettingsWindow() {
+  useEffect(() => {
+    if (isTauriDesktop()) void nativeInvoke("settings_window_ready").catch((error) => console.error("Settings window ready failed:", error));
+  }, []);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("preferences");
   const settingsMainRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -1216,9 +1273,29 @@ export function SettingsWindow() {
               aria-label="搜索供应商或分组"
               value={providerSearch}
               onChange={(event) => setProviderSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && providerSearch) {
+                  event.stopPropagation();
+                  setProviderSearch("");
+                }
+              }}
               placeholder="搜索供应商或分组"
-              className="h-8 rounded-lg border-border/80 bg-card pl-8 text-xs shadow-none focus-visible:border-foreground/35 focus-visible:bg-card"
+              className={cn(
+                "h-8 rounded-lg border-border/80 bg-card pl-8 text-xs shadow-none focus-visible:border-foreground/35 focus-visible:bg-card",
+                providerSearch && "pr-7",
+              )}
             />
+            {providerSearch && (
+              <button
+                type="button"
+                className="absolute right-1.5 inline-grid size-5 place-items-center rounded-[5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                onClick={() => setProviderSearch("")}
+                aria-label="清空搜索"
+                title="清空"
+              >
+                <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -1266,7 +1343,7 @@ export function SettingsWindow() {
                 <button
                   type="button"
                   className={cn(
-                    "provider-list-item flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+                    "provider-list-item flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-[color,background-color,border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
                     isSelected
                       ? "is-selected bg-card font-medium text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80"
                       : "text-muted-foreground hover:bg-accent/80 hover:text-foreground",
@@ -1383,64 +1460,21 @@ export function SettingsWindow() {
     }
   }
 
+  const flushPreferenceUpdatesRef = useRef(flushPreferenceUpdates);
+  flushPreferenceUpdatesRef.current = flushPreferenceUpdates;
+  const closeSettingsWindow = useCallback(() => {
+    flushProviderAutoSaves();
+    void flushPreferenceUpdatesRef.current().catch(() => undefined);
+    void nativeInvoke("hide_settings_window");
+  }, []);
+
   const isProviderWorkspace = settingsPage === "providers" || settingsPage === "generic";
 
   return (
-    <TooltipProvider delayDuration={350}>
+    <TooltipProvider delayDuration={280}>
       <main className="app-shell settings-window-shell flex h-full w-full flex-col overflow-hidden bg-canvas text-foreground">
         <section className="settings-shell settings-shell-single grid h-full grid-cols-[clamp(152px,18vw,224px)_minmax(0,1fr)] grid-rows-[44px_minmax(0,1fr)] overflow-hidden">
-          <div
-            className="settings-topbar col-span-2 flex h-11 select-none items-center justify-between border-b border-border bg-sidebar px-4"
-            onMouseDown={beginWindowDrag}
-            onDoubleClick={(event) => {
-              if ((event.target as HTMLElement).closest("button, input, textarea, select, a")) return;
-              toggleMaximize();
-            }}
-          >
-            <div className="settings-brand flex min-w-0 items-center gap-2">
-              <BrandMark className="app-icon size-[18px] shrink-0 text-foreground opacity-90" ariaLabel="Duuink 图标" />
-              <div className="min-w-0">
-                <strong className="block truncate text-[13.5px] font-semibold tracking-tight text-foreground">Duuink</strong>
-              </div>
-            </div>
-            <div className="settings-window-actions flex shrink-0 items-center gap-1">
-              <ActionTooltip label="最小化">
-                <button
-                  type="button"
-                  className="settings-window-button settings-minimize-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                  onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)}
-                  aria-label="最小化"
-                >
-                  <Icon name="minimize" />
-                </button>
-              </ActionTooltip>
-              <ActionTooltip label={isMaximized ? "还原" : "最大化"}>
-                <button
-                  type="button"
-                  className="settings-window-button settings-maximize-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                  onClick={toggleMaximize}
-                  aria-label={isMaximized ? "还原窗口" : "最大化"}
-                  aria-pressed={isMaximized}
-                >
-                  <Icon name={isMaximized ? "restore" : "maximize"} />
-                </button>
-              </ActionTooltip>
-              <ActionTooltip label="关闭设置">
-                <button
-                  type="button"
-                  className="settings-close-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => {
-                    flushProviderAutoSaves();
-                    void flushPreferenceUpdates().catch(() => undefined);
-                    void nativeInvoke("hide_settings_window");
-                  }}
-                  aria-label="关闭设置"
-                >
-                  <Icon name="close" />
-                </button>
-              </ActionTooltip>
-            </div>
-          </div>
+          <SettingsTopbar onClose={closeSettingsWindow} />
 
           <aside className="settings-nav-panel flex min-w-0 flex-col overflow-y-auto border-r border-border bg-sidebar p-2.5">
             <nav className="settings-primary-nav flex flex-col gap-1" aria-label="设置分类">
@@ -1451,10 +1485,10 @@ export function SettingsWindow() {
                     key={page}
                     type="button"
                     className={cn(
-                      "flex h-[34px] min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+                      "relative flex h-[34px] min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease-tactile)] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
                       active
-                        ? "is-active bg-card font-medium text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80"
-                        : "font-normal text-muted-foreground hover:bg-accent/80 hover:text-foreground",
+                        ? "is-active bg-card font-medium text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80 before:absolute before:left-0 before:top-1/2 before:h-3.5 before:w-[2.5px] before:-translate-y-1/2 before:rounded-r-full before:bg-brand-accent"
+                        : "font-normal text-muted-foreground hover:bg-accent/85 hover:text-foreground",
                     )}
                     onClick={() => switchSettingsPage(page)}
                   >

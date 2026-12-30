@@ -96,6 +96,15 @@ fn apply_windows_window_icons(hwnd: windows::Win32::Foundation::HWND) {
 #[cfg(target_os = "windows")]
 const STANDARD_FRAME_SUBCLASS_ID: usize = 0x4149_5452;
 
+const STYLE_WS_POPUP: u32 = 0x8000_0000;
+const STYLE_WS_CAPTION: u32 = 0x00C0_0000;
+const STYLE_WS_SYSMENU: u32 = 0x0008_0000;
+const STYLE_WS_CLIPCHILDREN: u32 = 0x0200_0000;
+
+fn custom_frame_window_style(current: u32) -> u32 {
+    (current & !STYLE_WS_POPUP) | STYLE_WS_CAPTION | STYLE_WS_SYSMENU | STYLE_WS_CLIPCHILDREN
+}
+
 fn effective_work_bounds(
     work: (i32, i32, i32, i32),
     monitor: (i32, i32, i32, i32),
@@ -142,7 +151,7 @@ unsafe extern "system" fn standard_frame_subclass_proc(
     _reference_data: usize,
 ) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::{
-        Foundation::LRESULT,
+        Foundation::{LRESULT, RECT},
         Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
         UI::{
             Shell::{DefSubclassProc, RemoveWindowSubclass},
@@ -189,12 +198,13 @@ unsafe extern "system" fn standard_frame_subclass_proc(
     }
 
     // Tao reserves the full resize-frame thickness on every side when an
-    // undecorated window has a shadow. That non-client inset is the light band
-    // visible around a dark WebView. The DWM frame is extended separately below,
-    // so the client can occupy the complete window without losing its shadow.
-    // When maximized, clamp the proposed client rect to the monitor work area so
-    // any invisible resize-frame overhang never clips the topbar or edges.
-    if message == WM_NCCALCSIZE && wparam.0 != 0 {
+    // undecorated window has a shadow, and WS_CAPTION would otherwise reserve a
+    // native title bar. Returning 0 for WM_NCCALCSIZE lets the client occupy the
+    // full window while keeping DWM shadow and native maximize/restore
+    // animations intact. When maximized, clamp the proposed client rect to the
+    // monitor work area so any invisible resize-frame overhang never clips the
+    // topbar or edges.
+    if message == WM_NCCALCSIZE {
         if lparam.0 != 0 && unsafe { IsZoomed(hwnd) }.as_bool() {
             let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
             let mut info = MONITORINFO {
@@ -216,8 +226,12 @@ unsafe extern "system" fn standard_frame_subclass_proc(
                         info.rcMonitor.bottom,
                     ),
                 );
-                let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
-                let rect = &mut params.rgrc[0];
+                let rect = if wparam.0 != 0 {
+                    let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+                    &mut params.rgrc[0]
+                } else {
+                    unsafe { &mut *(lparam.0 as *mut RECT) }
+                };
                 let (left, top, right, bottom) = clamp_maximized_client_rect(
                     (rect.left, rect.top, rect.right, rect.bottom),
                     work,
@@ -256,8 +270,8 @@ fn apply_windows_custom_frame(window: &WebviewWindow, dark: bool) -> Result<(), 
             Controls::MARGINS,
             Shell::SetWindowSubclass,
             WindowsAndMessaging::{
-                SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                SWP_NOZORDER,
+                GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
             },
         },
     };
@@ -289,6 +303,17 @@ fn apply_windows_custom_frame(window: &WebviewWindow, dark: bool) -> Result<(), 
     .as_bool()
     {
         return Err("Could not install the custom Windows frame handler.".into());
+    }
+
+    // Undecorated tao windows drop WS_CAPTION, which causes DWM to skip its
+    // native maximize/restore transition animations. Restoring WS_CAPTION +
+    // WS_SYSMENU (while WM_NCCALCSIZE removes the native title bar) and
+    // WS_CLIPCHILDREN (preventing parent repaints over WebView2) restores smooth
+    // Windows 10/11 transitions without drawing a native caption bar.
+    let current_style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+    let target_style = custom_frame_window_style(current_style);
+    if target_style != current_style {
+        unsafe { SetWindowLongW(hwnd, GWL_STYLE, target_style as i32) };
     }
 
     // A one-pixel extended DWM frame is the documented way to retain the native
@@ -352,6 +377,19 @@ fn apply_windows_custom_frame(window: &WebviewWindow, dark: bool) -> Result<(), 
     .map_err(|error| error.to_string())?;
 
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn set_window_maximized(window: &WebviewWindow, maximize: bool) -> Result<(), String> {
+    use windows::Win32::{
+        Foundation::{LPARAM, WPARAM},
+        UI::WindowsAndMessaging::{PostMessageW, SC_MAXIMIZE, SC_RESTORE, WM_SYSCOMMAND},
+    };
+
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let command = if maximize { SC_MAXIMIZE } else { SC_RESTORE };
+    unsafe { PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(0)) }
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -520,5 +558,29 @@ mod tests {
             clamp_maximized_client_rect((-8, -8, 1928, 1048), (0, 0, 1920, 1040)),
             (0, 0, 1920, 1040)
         );
+    }
+
+    #[test]
+    fn custom_frame_style_restores_caption_and_clip_children_without_popup() {
+        let undecorated = STYLE_WS_POPUP | 0x0004_0000 | 0x0001_0000 | 0x0002_0000;
+        let styled = custom_frame_window_style(undecorated);
+        assert_eq!(styled & STYLE_WS_POPUP, 0);
+        assert_ne!(styled & STYLE_WS_CAPTION, 0);
+        assert_ne!(styled & STYLE_WS_SYSMENU, 0);
+        assert_ne!(styled & STYLE_WS_CLIPCHILDREN, 0);
+        // Existing resizable/maximize/minimize bits are preserved.
+        assert_eq!(styled & (0x0004_0000 | 0x0001_0000 | 0x0002_0000), 0x0007_0000);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn style_bit_constants_match_win32_definitions() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_CAPTION, WS_CLIPCHILDREN, WS_POPUP, WS_SYSMENU,
+        };
+        assert_eq!(STYLE_WS_POPUP, WS_POPUP.0);
+        assert_eq!(STYLE_WS_CAPTION, WS_CAPTION.0);
+        assert_eq!(STYLE_WS_SYSMENU, WS_SYSMENU.0);
+        assert_eq!(STYLE_WS_CLIPCHILDREN, WS_CLIPCHILDREN.0);
     }
 }

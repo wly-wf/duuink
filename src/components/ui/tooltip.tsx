@@ -16,7 +16,7 @@ export const TooltipContent = React.forwardRef<
       sideOffset={sideOffset}
       collisionPadding={collisionPadding}
       className={cn(
-        "z-50 rounded-lg bg-foreground px-2.5 py-1 text-[11.5px] font-medium text-background shadow-[var(--shadow-float)] animate-in fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 duration-120",
+        "z-50 rounded-lg bg-foreground px-2.5 py-1 text-[11px] font-medium tracking-[0.01em] text-background shadow-[var(--shadow-float)] ring-1 ring-inset ring-white/10 dark:ring-black/15 animate-in fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 duration-100",
         className,
       )}
       {...props}

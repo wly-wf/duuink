@@ -73,7 +73,9 @@ export function MainWindow() {
   const [refreshingResultKeys, setRefreshingResultKeys] = useState<string[]>([]);
   const refreshingRequests = useRef(new Set<string>());
   const [copiedResultKey, setCopiedResultKey] = useState<string | null>(null);
+  const [copiedSource, setCopiedSource] = useState(false);
   const copyFeedbackTimerRef = useRef<number | null>(null);
+  const copySourceTimerRef = useRef<number | null>(null);
   const [expandedProviderIds, setExpandedProviderIds] = useState<string[]>([DEFAULT_PROVIDER_ID]);
   const [showQuickTranslate, setShowQuickTranslate] = useState(false);
   // Prepare the result view while capture hides the window; cancellation restores the draft.
@@ -165,6 +167,7 @@ export function MainWindow() {
   useEffect(
     () => () => {
       if (copyFeedbackTimerRef.current !== null) window.clearTimeout(copyFeedbackTimerRef.current);
+      if (copySourceTimerRef.current !== null) window.clearTimeout(copySourceTimerRef.current);
     },
     [],
   );
@@ -457,21 +460,25 @@ export function MainWindow() {
     }
   }
 
+  async function writeClipboardText(content: string) {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(content);
+      return;
+    }
+    const area = document.createElement("textarea");
+    area.value = content;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    document.body.removeChild(area);
+  }
+
   async function copyTranslation(resultKey: string, translation: string) {
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(translation);
-      } else {
-        const area = document.createElement("textarea");
-        area.value = translation;
-        area.setAttribute("readonly", "");
-        area.style.position = "fixed";
-        area.style.opacity = "0";
-        document.body.appendChild(area);
-        area.select();
-        document.execCommand("copy");
-        document.body.removeChild(area);
-      }
+      await writeClipboardText(translation);
       setCopiedResultKey(resultKey);
       if (copyFeedbackTimerRef.current !== null) window.clearTimeout(copyFeedbackTimerRef.current);
       copyFeedbackTimerRef.current = window.setTimeout(() => {
@@ -480,6 +487,20 @@ export function MainWindow() {
       }, 1500);
     } catch {
       setNotice("复制译文失败，请手动选中复制。");
+    }
+  }
+
+  async function copySourceText(source: string) {
+    try {
+      await writeClipboardText(source);
+      setCopiedSource(true);
+      if (copySourceTimerRef.current !== null) window.clearTimeout(copySourceTimerRef.current);
+      copySourceTimerRef.current = window.setTimeout(() => {
+        setCopiedSource(false);
+        copySourceTimerRef.current = null;
+      }, 1500);
+    } catch {
+      setNotice("复制原文失败，请手动选中复制。");
     }
   }
 
@@ -524,7 +545,7 @@ export function MainWindow() {
   });
 
   return (
-    <TooltipProvider delayDuration={350}>
+    <TooltipProvider delayDuration={280}>
       <main className="app-shell flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
         <header
           className="titlebar flex h-11 shrink-0 select-none items-center justify-between gap-2 border-b border-border bg-sidebar/80 px-3.5"
@@ -555,7 +576,7 @@ export function MainWindow() {
             <ActionTooltip label={quickTranslateVisible ? "返回悬浮翻译" : "快速翻译"}>
               <button
                 className={cn(
-                  "titlebar-quick-action inline-grid size-7 place-items-center rounded-[7px] transition-all duration-150",
+                  "titlebar-quick-action inline-grid size-7 place-items-center rounded-[7px] transition-[color,background-color,border-color,box-shadow] duration-150",
                   quickTranslateVisible
                     ? "is-active bg-card text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -570,7 +591,7 @@ export function MainWindow() {
             <ActionTooltip label={keepOnTop ? "取消置顶" : "置顶"}>
               <button
                 className={cn(
-                  "titlebar-icon-button titlebar-pin inline-grid size-7 place-items-center rounded-[7px] transition-all duration-150",
+                  "titlebar-icon-button titlebar-pin inline-grid size-7 place-items-center rounded-[7px] transition-[color,background-color,border-color,box-shadow] duration-150",
                   keepOnTop
                     ? "is-active bg-card text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -620,13 +641,17 @@ export function MainWindow() {
         <section
           className={cn(
             "content flex flex-1 flex-col overflow-y-auto",
-            quickTranslateVisible ? "quick-content overflow-y-hidden bg-canvas p-3.5" : "bg-background px-4 py-3.5",
+            quickTranslateVisible
+              ? "quick-content overflow-y-hidden bg-canvas p-3.5"
+              : screenshotPhase === "idle" && result
+                ? "bg-canvas p-0"
+                : "bg-background px-4 py-3.5",
           )}
         >
           {quickTranslateVisible ? (
             <div className="quick-translate-page flex flex-1 flex-col gap-3">
               {!hasApiKey && <ProviderSetupNotice onOpenError={setNotice} />}
-              <Card className="input-card flex flex-1 flex-col overflow-hidden transition-all duration-150 focus-within:border-foreground/35 focus-within:ring-[3px] focus-within:ring-ring/15">
+              <Card className="input-card flex flex-1 flex-col overflow-hidden transition-[color,background-color,border-color,box-shadow] duration-150 focus-within:border-foreground/35 focus-within:ring-[3px] focus-within:ring-ring/15">
                 <textarea
                   autoComplete="off"
                   id="translation-input"
@@ -665,21 +690,28 @@ export function MainWindow() {
                     {text.length} 字符
                   </span>
                 </div>
-                <Button
-                  size="sm"
-                  className="primary h-7 shrink-0 px-3 text-xs"
-                  disabled={loading || !text.trim()}
-                  onClick={() => void translate()}
-                >
-                  {loading ? (
-                    <>
-                      <Loader2 className="size-3.5 animate-spin" strokeWidth={1.6} aria-hidden="true" />
-                      翻译中…
-                    </>
-                  ) : (
-                    "翻译"
+                <div className="flex shrink-0 items-center gap-2">
+                  {text.trim() && !loading && (
+                    <kbd className="hidden items-center rounded-[5px] border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground/80 shadow-[0_1px_0_rgba(48,40,30,0.08)] sm:inline-flex">
+                      Ctrl+Enter
+                    </kbd>
                   )}
-                </Button>
+                  <Button
+                    size="sm"
+                    className="primary h-7 shrink-0 px-3 text-xs"
+                    disabled={loading || !text.trim()}
+                    onClick={() => void translate()}
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 className="size-3.5 animate-spin" strokeWidth={1.6} aria-hidden="true" />
+                        翻译中…
+                      </>
+                    ) : (
+                      "翻译"
+                    )}
+                  </Button>
+                </div>
               </div>
             </Card>
           </div>
@@ -689,9 +721,41 @@ export function MainWindow() {
             <span>{screenshotPhase === "recognizing" ? "正在本地识别截图文字…" : "正在准备截图翻译…"}</span>
           </div>
         ) : result ? (
-          <div className="translation-result">
-            <div className="provider-list divide-y divide-border">
-              {result.results.map((providerResult, index) => {
+          <div className="translation-result flex flex-col">
+            <section
+              className="translation-source-section group relative border-b border-border bg-surface-subtle px-4 py-3"
+              aria-label="原文"
+            >
+              <div className="text-line pr-7 opacity-85">
+                <ExpandableText
+                  kind="source"
+                  text={normalizeSourceText(result.source)}
+                  fontSize={sourceFontSize}
+                />
+              </div>
+              <ActionTooltip label={copiedSource ? "已复制原文" : "复制原文"}>
+                <button
+                  type="button"
+                  className={cn(
+                    "source-copy-button absolute right-2.5 top-2.5 inline-grid size-6 place-items-center rounded-[6px] transition-[opacity,color,background-color,transform] duration-150 active:scale-90",
+                    copiedSource
+                      ? "bg-emerald-500/12 text-emerald-700 opacity-100 ring-1 ring-inset ring-emerald-500/20 dark:text-emerald-400"
+                      : "text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100",
+                  )}
+                  aria-label={copiedSource ? "已复制原文" : "复制原文"}
+                  onClick={() => void copySourceText(normalizeSourceText(result.source))}
+                >
+                  {copiedSource ? (
+                    <Check className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  )}
+                </button>
+              </ActionTooltip>
+            </section>
+
+            <div className="provider-list space-y-2.5 px-3.5 py-3">
+              {result.results.map((providerResult) => {
                 const providerDefinition = runtimeProvider(providerResult.providerId) ?? activeProvider;
                 const provider = { ...providerDefinition, model: providerResult.model || providerDefinition.model };
                 const resultKey = translationResultKey(providerResult);
@@ -705,25 +769,115 @@ export function MainWindow() {
                 return (
                   <article
                     className={cn(
-                      "provider-card is-active",
-                      index === 0 ? "pb-3.5 pt-0.5" : "py-3.5",
+                      "provider-card is-active overflow-hidden rounded-xl border border-border bg-card shadow-[var(--shadow-card)] transition-[border-color] duration-150 hover:border-border-strong/80",
                       isOpen && "is-open",
                     )}
                     key={resultKey}
                   >
+                    <div
+                      className={cn(
+                        "provider-card-header flex items-center justify-between gap-1 bg-surface-subtle/50 px-3 py-2",
+                        isOpen && "border-b border-border/70",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        className="provider-header -ml-1 flex min-w-0 flex-1 items-center gap-2 rounded-[6px] px-1 py-0.5 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
+                        onClick={() =>
+                          setExpandedProviderIds((ids) =>
+                            isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey],
+                          )
+                        }
+                        aria-expanded={isOpen}
+                      >
+                        <ProviderIcon provider={provider} size="xs" />
+                        <span className="provider-heading min-w-0 flex-1 truncate">
+                          <strong className="block truncate text-xs font-medium text-foreground/85">
+                            {provider.model}/{provider.vendor}
+                          </strong>
+                        </span>
+                      </button>
+                      {providerResult.translation && (
+                        <ActionTooltip label={isCopied ? "已复制" : "复制译文"}>
+                          <button
+                            className={cn(
+                              "provider-copy-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] transition-[color,background-color,transform] duration-120 active:scale-90",
+                              isCopied
+                                ? "bg-emerald-500/12 text-emerald-700 ring-1 ring-inset ring-emerald-500/20 dark:text-emerald-400"
+                                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                            )}
+                            type="button"
+                            aria-label={isCopied ? "已复制译文" : `复制 ${provider.vendor} 的 ${provider.model} 译文`}
+                            onClick={() => void copyTranslation(resultKey, providerResult.translation!)}
+                          >
+                            {isCopied ? (
+                              <Check className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
+                            ) : (
+                              <Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                            )}
+                          </button>
+                        </ActionTooltip>
+                      )}
+                      <ActionTooltip label={switching ? "正在切换翻译方向…" : directionLabel}>
+                        <button
+                          className="provider-direction-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90 disabled:pointer-events-none disabled:opacity-35"
+                          type="button"
+                          aria-label={`${provider.vendor} 的 ${provider.model}：${directionLabel}`}
+                          aria-busy={switching}
+                          disabled={switching || !result.requestId}
+                          onClick={() =>
+                            void switchTarget(
+                              providerResult.providerId,
+                              providerResult.model,
+                              targetLanguage === "zh" ? "en" : "zh",
+                            )
+                          }
+                        >
+                          <Languages
+                            className={cn("size-3.5", switching && "animate-pulse text-foreground")}
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </ActionTooltip>
+                      <ActionTooltip label="重新翻译">
+                        <button
+                          className="provider-refresh-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90 disabled:pointer-events-none disabled:opacity-35"
+                          type="button"
+                          onClick={() => void refreshModel(providerResult.providerId, providerResult.model)}
+                          disabled={(!providerResult.translation && !providerResult.error) || refreshing}
+                          aria-label={`重新翻译 ${provider.vendor} 的 ${provider.model}`}
+                        >
+                          <span className={cn(refreshing && "animate-spin")}>
+                            <ModelRefreshIcon />
+                          </span>
+                        </button>
+                      </ActionTooltip>
+                      <button
+                        className="provider-collapse-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90"
+                        type="button"
+                        onClick={() =>
+                          setExpandedProviderIds((ids) =>
+                            isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey],
+                          )
+                        }
+                        aria-label={`${isOpen ? "收起" : "展开"} ${provider.vendor} 的 ${provider.model}`}
+                        aria-expanded={isOpen}
+                      >
+                        <ChevronDown
+                          className={cn("size-3.5 transition-transform duration-150 ease-[var(--ease-spring)]", !isOpen && "-rotate-90")}
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </div>
+
                     {isOpen && (
                       <div
-                        className="provider-body space-y-2.5"
+                        className="provider-body px-3.5 py-3"
                         aria-busy={!providerResult.translation && !providerResult.error && loading}
                       >
-                        <div className="text-line">
-                          <ExpandableText
-                            kind="source"
-                            text={normalizeSourceText(result.source)}
-                            fontSize={sourceFontSize}
-                          />
-                        </div>
-                        <div className="text-line translation-line pt-0.5">
+                        <div className="text-line translation-line">
                           {providerResult.translation ? (
                             <div className="translation-reveal" key={providerResult.translation}>
                               <div className="translation-reveal-inner">
@@ -761,104 +915,6 @@ export function MainWindow() {
                         </div>
                       </div>
                     )}
-
-                    <div
-                      className={cn(
-                        "provider-card-header flex items-center justify-between gap-1",
-                        isOpen && "mt-2.5 pt-1",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        className="provider-header -ml-1 flex min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-1 py-0.5 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
-                        onClick={() =>
-                          setExpandedProviderIds((ids) =>
-                            isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey],
-                          )
-                        }
-                        aria-expanded={isOpen}
-                      >
-                        <ProviderIcon provider={provider} size="xs" />
-                        <span className="provider-heading min-w-0 flex-1 truncate">
-                          <strong className="block truncate text-xs font-medium text-muted-foreground">
-                            {provider.model}/{provider.vendor}
-                          </strong>
-                        </span>
-                      </button>
-                      {providerResult.translation && (
-                        <ActionTooltip label={isCopied ? "已复制" : "复制译文"}>
-                          <button
-                            className={cn(
-                              "provider-copy-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] transition-colors",
-                              isCopied
-                                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                                : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                            )}
-                            type="button"
-                            aria-label={isCopied ? "已复制译文" : `复制 ${provider.vendor} 的 ${provider.model} 译文`}
-                            onClick={() => void copyTranslation(resultKey, providerResult.translation!)}
-                          >
-                            {isCopied ? (
-                              <Check className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-                            ) : (
-                              <Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                            )}
-                          </button>
-                        </ActionTooltip>
-                      )}
-                      <ActionTooltip label={switching ? "正在切换翻译方向…" : directionLabel}>
-                        <button
-                          className="provider-direction-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
-                          type="button"
-                          aria-label={`${provider.vendor} 的 ${provider.model}：${directionLabel}`}
-                          aria-busy={switching}
-                          disabled={switching || !result.requestId}
-                          onClick={() =>
-                            void switchTarget(
-                              providerResult.providerId,
-                              providerResult.model,
-                              targetLanguage === "zh" ? "en" : "zh",
-                            )
-                          }
-                        >
-                          <Languages
-                            className={cn("size-3.5", switching && "animate-pulse text-foreground")}
-                            strokeWidth={1.5}
-                            aria-hidden="true"
-                          />
-                        </button>
-                      </ActionTooltip>
-                      <ActionTooltip label="重新翻译">
-                        <button
-                          className="provider-refresh-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
-                          type="button"
-                          onClick={() => void refreshModel(providerResult.providerId, providerResult.model)}
-                          disabled={(!providerResult.translation && !providerResult.error) || refreshing}
-                          aria-label={`重新翻译 ${provider.vendor} 的 ${provider.model}`}
-                        >
-                          <span className={cn(refreshing && "animate-spin")}>
-                            <ModelRefreshIcon />
-                          </span>
-                        </button>
-                      </ActionTooltip>
-                      <button
-                        className="provider-collapse-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                        type="button"
-                        onClick={() =>
-                          setExpandedProviderIds((ids) =>
-                            isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey],
-                          )
-                        }
-                        aria-label={`${isOpen ? "收起" : "展开"} ${provider.vendor} 的 ${provider.model}`}
-                        aria-expanded={isOpen}
-                      >
-                        <ChevronDown
-                          className={cn("size-3.5 transition-transform duration-150", !isOpen && "-rotate-90")}
-                          strokeWidth={1.5}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    </div>
                   </article>
                 );
               })}
@@ -881,12 +937,15 @@ export function MainWindow() {
         {notice &&
           !(quickTranslateVisible && !hasApiKey && notice === NO_ENABLED_PROVIDER_NOTICE) &&
           (notice === NO_ENABLED_PROVIDER_NOTICE ? (
-            <div className="mt-3">
+            <div className={cn(screenshotPhase === "idle" && result ? "mx-3.5 mb-3" : "mt-3")}>
               <ProviderSetupNotice onOpenError={setNotice} />
             </div>
           ) : (
             <p
-              className="notice mt-3 rounded-[10px] border border-border bg-surface-subtle px-3.5 py-2.5 text-xs text-muted-foreground"
+              className={cn(
+                "notice rounded-[10px] border border-border bg-surface-subtle px-3.5 py-2.5 text-xs text-muted-foreground",
+                screenshotPhase === "idle" && result ? "mx-3.5 mb-3" : "mt-3",
+              )}
               role="status"
             >
               {notice}

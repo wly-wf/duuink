@@ -100,7 +100,6 @@ export function ProxySettingsPage({
               </p>
             </div>
             <InlineSelect
-              showCheck={false}
               ariaLabel="代理模式"
               className="w-full shrink-0 @sm:w-[clamp(156px,26%,220px)]"
               value={PROXY_MODE_LABELS[proxyMode]}
@@ -120,7 +119,6 @@ export function ProxySettingsPage({
                 <div className="proxy-form-row grid min-w-0 gap-1.5">
                   <span className="text-xs font-medium text-muted-foreground">代理类型</span>
                   <InlineSelect
-                    showCheck={false}
                     ariaLabel="代理类型"
                     className="w-full"
                     value={PROXY_TYPE_LABELS[proxyType]}

@@ -39,7 +39,7 @@ use translation::{
 use serde::Serialize;
 use std::{
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicU8, Ordering},
         Arc, Condvar, Mutex,
     },
     thread,
@@ -77,6 +77,10 @@ const ADD_PROVIDER_WINDOW_MIN_HEIGHT: f64 = 460.0;
 pub(crate) const FLOAT_CORNER_RADIUS: i32 = 14;
 
 static NEXT_TRANSLATION_REQUEST_ID: AtomicU64 = AtomicU64::new(0);
+// 0 = unknown, 1 = normal, 2 = maximized. Kept lock-free so synchronous
+// WindowEvent::Resized callbacks during window creation/reveal can never
+// re-enter Mutex<SettingsWindowState>.
+static SETTINGS_LAST_MAXIMIZED: AtomicU8 = AtomicU8::new(0);
 
 pub(crate) fn wide_null(value: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
@@ -632,7 +636,10 @@ fn handle_resident_window_event(window: &tauri::Window, event: &tauri::WindowEve
     }
     if matches!(event, tauri::WindowEvent::Resized(_)) && window.label() == "settings" {
         if let Ok(maximized) = window.is_maximized() {
-            let _ = window.emit_to(window.label(), "window-maximized-changed", maximized);
+            let encoded = if maximized { 2 } else { 1 };
+            if SETTINGS_LAST_MAXIMIZED.swap(encoded, Ordering::AcqRel) != encoded {
+                let _ = window.emit_to(window.label(), "window-maximized-changed", maximized);
+            }
         }
     }
     if matches!(window.label(), "main" | "selection-float") {
@@ -1513,18 +1520,29 @@ fn minimize_window(window: WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 fn toggle_maximize_window(window: WebviewWindow) -> Result<bool, String> {
     let maximized = window.is_maximized().map_err(|error| error.to_string())?;
-    if maximized {
-        window.unmaximize().map_err(|error| error.to_string())?;
-        Ok(false)
-    } else {
-        window.maximize().map_err(|error| error.to_string())?;
-        Ok(true)
+    let target = !maximized;
+    #[cfg(target_os = "windows")]
+    {
+        desktop::native_frame::set_window_maximized(&window, target)?;
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if target {
+            window.maximize().map_err(|error| error.to_string())?;
+        } else {
+            window.unmaximize().map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(target)
 }
 
 #[tauri::command]
 fn is_window_maximized(window: WebviewWindow) -> Result<bool, String> {
-    window.is_maximized().map_err(|error| error.to_string())
+    let maximized = window.is_maximized().map_err(|error| error.to_string())?;
+    if window.label() == "settings" {
+        SETTINGS_LAST_MAXIMIZED.store(if maximized { 2 } else { 1 }, Ordering::Release);
+    }
+    Ok(maximized)
 }
 
 #[tauri::command]
@@ -1581,6 +1599,7 @@ fn ensure_settings_window(app: &AppHandle, requested: bool) -> Result<(), String
     }
 
     *state = SettingsWindowState { ready: false, requested };
+    SETTINGS_LAST_MAXIMIZED.store(0, Ordering::Release);
     let appearance = current_window_appearance(app);
     let dark = appearance.dark;
     let follow_system = appearance.follow_system;

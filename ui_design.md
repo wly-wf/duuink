@@ -12,7 +12,7 @@
   2. **克制的暖色点缀**：侧边栏选中态、供应商列表选中态、工具栏图标与次级按钮使用轻盈中性暖灰；主操作按钮浅色用深暖炭 `#23201D`、深色用暖象牙白 `#F2EFE9`。柔和暖橘（`--brand-accent`：`#CF7D4B` / `#DC8E5E`）仅用于开关开启态、焦点柔光环与文字选区等极克制的微点缀，绝不喧宾夺主。
   3. **三层中性表面与微深度**：弃用重阴影和卡片套娃，改用三层中性灰表面层级（顶栏/导航 `--sidebar` → 画布 `--canvas` → 主卡片 `--card` + 内嵌子区 `--surface-subtle`），配合 `1px` 发丝线与极克制控件微抬升（`--shadow-card` / `--shadow-control`，深色模式辅以顶部 `1px` 高光线），浮层（Popover / Dialog）使用半透明毛玻璃（`backdrop-blur-md` + `--shadow-float`）。
   4. **消灭浏览器默认破绽**：全局启用无上下箭头的 `6px` 细滚动条（仅悬停显露），并在设置页及主要可滚动容器预留右侧滚动条槽位（`scrollbar-gutter: stable`）防止内容溢出时发生横向抖动；所有 `textarea` 强制 `resize: none`、禁止原始字符 `▼` 与虚线框（`border-dashed`）、消除双层滚动条。
-  5. **内容层级分明**：翻译结果页译文（`15px`、`#141414`、`line-height: 1.65`）与原文（`13px`、同主文本色 `#141414` / 深色 `#F2F2F4`）清晰呈现，模型名与操作按钮降级为 `12px` 弱化底部信息条。
+  5. **内容层级分明**：悬浮翻译结果页顶部为独立柔和纸面原文区（`bg-surface-subtle` + `border-b`），多模型共享同一原文区不重复；下方在 `bg-canvas` 画布上以独立圆角译文卡片（`bg-card` + `space-y-2.5` 留白间距）分隔不同模型；每张译文卡片顶部为模型厂商与操作栏（`bg-surface-subtle/50` + 发丝分割线），紧接下方展示清晰译文正文。
   6. **无障碍与键盘友好**：全站图标按钮配 `aria-label` 与 Tooltip，弹窗具备焦点管理与 `Esc` 关闭，保留现有 ARIA / DOM 测试契约。
 
 ---
@@ -57,11 +57,14 @@
 - **标题栏高度**：`44px`（`h-11`），左侧 `18px` 轻量化 Logo + `13.5px font-semibold` 标题；右侧全中性灰 `28×28px`（`rounded-[7px]`）图标按钮，统一配 Radix `ActionTooltip`。
 - **同心圆角与控件标尺**：
   - 弹窗（`Dialog`）：`16px`（`rounded-2xl`）；主卡片（`Card`）与浮层菜单（`Popover`）：`12px`（`rounded-xl`）；嵌套提示条：`10px`（`rounded-[10px]`）。
-  - `Input` / `InlineSelect` / `ModelPicker` / `FontSizeStepper` / 默认 `Button`：`34px`（`h-[34px]`），圆角 `8px`（`rounded-lg`），按钮带 `active:scale-[0.98]` 触感回弹。
+  - `Input` / `InlineSelect` / `ModelPicker` / `FontSizeStepper` / 默认 `Button`：`34px`（`h-[34px]`），圆角 `8px`（`rounded-lg`），输入框带轻微内凹阴影（`--shadow-input-inset`），按钮与选择器带悬停微抬升（`--shadow-control-hover`）与 `active:scale-[0.975]` 触感回弹。
   - 小按钮（`size="sm"`）：`28px`（`h-7`），圆角 `7px`（`rounded-[7px]`）。
-  - `SegmentedControl`：外槽 `10px` + `3px` 内边距 + 激活项 `7px`（严格同心圆角）。
-  - `Switch` 开关：`36×20px`（轨道 `w-9 h-5`，圆点 `16×16px`）；`Badge` 统一胶囊圆角 `rounded-full`。
-  - 下拉菜单与模型选择器统一基于 `@radix-ui/react-popover` 渲染，支持自动避让视口边界与平滑过渡。
+  - `SegmentedControl`：外槽 `10px` + `3px` 内边距 + GPU 平滑滑动指示胶囊（`rounded-[7px]`），支持 `ArrowLeft/Right/Home/End` 方向键切换。
+  - `FontSizeStepper`：横向人体工学步进器（`−` / 数值 + 底部比例进度线 / `+`），左右按钮为独立 `28×28px` 触控热区，支持键盘方向键/Home/End。
+  - `Switch` 开关：`36×20px`（轨道 `w-9 h-5` 内凹阴影，圆点 `16×16px` 按压弹性微拉伸）；`Badge` 统一胶囊圆角 `rounded-full`。
+  - `ShortcutSettings` 快捷键录制：立体 `<kbd>` 键帽 + 点击进入暖橘脉冲录制胶囊（"按下快捷键…"、`Esc` 取消）+ 重置旋转微动效。
+  - `ApiKeyInput` / 搜索框 / `AvailableModelsDialog`：等宽显示密钥并支持一键清空；可用模型弹窗与多模型 `ModelPicker`（≥6 项）内置即时搜索过滤。
+  - 下拉菜单与模型选择器统一基于 `@radix-ui/react-popover` 渲染，支持选中勾标、键盘导航与首字母/关键字快速定位。
 - **设置页内容密度与自适应布局**：
   - 侧边栏与供应商列表列宽随窗口宽度平滑缩放（`clamp(...)` + `@container` 容器查询），主体内容区在 `max-w-[960px]` 范围内自适应铺展；字号设置以及供应商的 API Key / API 地址始终保持上下两行单列排布，宽屏时仅多模型列表（≥ 4 项）与代理成对字段切换为双列网格，窄屏时自动回退为单列并允许控件换行，避免裁切或大面积留白。
   - 分组标题统一 `12px font-medium text-muted-foreground`；单行设置项 `min-h-[46px]`。
@@ -76,7 +79,7 @@
 
 | 窗口 | 初始尺寸 | 最小尺寸 | 布局要点 |
 | --- | --- | --- | --- |
-| `main`（翻译结果） | `440×460` | `340×280` | 纯白画布无套娃，发丝线分隔多模型；原文 `13px` + 译文 `15px`（均用主文本色）+ `12px` 底部模型信息与操作条（含一键复制） |
+| `main`（翻译结果） | `440×460` | `340×280` | 顶部通栏柔和原文区（单次展示 + 悬停一键复制）与 `bg-canvas` 下方独立模型译文卡片自然分层；每张模型卡片顶部为模型/厂商与操作栏（复制/切向/重译/折叠），下方为译文正文，多模型以卡片间距分隔 |
 | `main`（快速翻译） | `440×460` | `340×280` | 一体化 Codex Composer：无边框输入框 + 集成底栏（轻量幽灵 `ModelPicker` + 字符数 + 深炭黑「翻译」按钮） |
 | `settings`（设置中心） | `960×680` | `640×480` | 支持右上角最大化/还原与标题栏双击最大化；供应商页为自适应三栏平铺（侧边栏 `#F7F7F8` \| 1px线 \| 列表 `#FFFFFF` \| 1px线 \| 详情 `#FFFFFF`）；其余页基于 `@container` 容器查询在 `max-w-[960px]` 内自适应响应 |
 | `add-provider`（添加供应商） | `560×560` | `460×460` | 极简扁平表单 + 底部固定操作栏 |
