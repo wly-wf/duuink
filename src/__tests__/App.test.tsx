@@ -996,7 +996,6 @@ describe("App", () => {
         keepOnTop: false,
         quickTranslateProvider: null,
         themeMode: "system",
-        accentColor: "blue",
         sourceFontSize: 14,
         translationFontSize: 16,
         proxyMode: "system",
@@ -1011,7 +1010,7 @@ describe("App", () => {
     expect(screen.queryByText("集中管理默认模型、颜色模式、翻译文字大小和窗口交互方式。")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1, name: "偏好设置" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "偏好" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "字体" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "字号" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "其他" })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "选中文本自动显示悬浮按钮" })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "翻译窗口保持置顶" })).not.toBeInTheDocument();
@@ -1019,7 +1018,7 @@ describe("App", () => {
     expect(screen.queryByText("翻译结果中原文的显示大小")).not.toBeInTheDocument();
     expect(screen.queryByText("鼠标完成选区后显示翻译入口")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "深色" }));
-    fireEvent.click(screen.getByRole("radio", { name: "紫色" }));
+    expect(screen.queryByRole("radiogroup", { name: "主题色" })).not.toBeInTheDocument();
     const sourceFontSizeStepper = screen.getByRole("spinbutton", { name: "原文字号" });
     const translationFontSizeStepper = screen.getByRole("spinbutton", { name: "译文字号" });
     expect(sourceFontSizeStepper).toHaveAttribute("aria-valuenow", "14");
@@ -1039,58 +1038,30 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "增大译文字号" })).toBeDisabled();
 
     await waitFor(() => expect(document.documentElement).toHaveAttribute("data-theme", "dark"));
-    await waitFor(() => expect(document.documentElement).toHaveAttribute("data-accent", "purple"));
     await waitFor(() => expect(document.documentElement.style.getPropertyValue("--source-font-size")).toBe("16px"));
     await waitFor(() => expect(document.documentElement.style.getPropertyValue("--translation-font-size")).toBe("20px"));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("set_user_preference", { preference: "translationFontSize", value: 20 }));
-    expect(invokeMock).toHaveBeenCalledWith("set_user_preference", { preference: "accentColor", value: "purple" });
   });
 
-  it("selects only installed fonts, with independent source and translation choices", async () => {
+  it("omits custom font selection and previews source and translation font sizes live", async () => {
     mockWindowLabel("settings");
-    const sourceId = "system-3000000000000001";
-    const translationId = "system-3000000000000002";
     invokeMock.mockImplementation((command: string, args?: Record<string, unknown>) => {
-      if (command === "get_system_fonts") return Promise.resolve([{ id: sourceId, name: "Microsoft YaHei" }, { id: translationId, name: "Arial" }]);
-      if (command === "resolve_system_font") return Promise.resolve(args?.id === sourceId ? "Microsoft YaHei" : "Arial");
-      if (command === "get_preferences") return Promise.resolve({ sourceFont: null, translationFont: null });
+      if (command === "get_preferences") return Promise.resolve({ sourceFontSize: 14, translationFontSize: 16 });
       if (command === "set_user_preference") return Promise.resolve({ [String(args?.preference)]: args?.value });
       return Promise.resolve(undefined);
     });
-    await renderWindowApp();
+    const { container } = await renderWindowApp();
     fireEvent.click(screen.getByRole("button", { name: "偏好设置" }));
-    const source = screen.getByRole("button", { name: "选择原文字体" });
-    const translation = screen.getByRole("button", { name: "选择译文字体" });
-    fireEvent.click(source);
-    const fontPage = screen.getByRole("dialog", { name: "选择原文字体" });
-    expect(screen.queryByRole("button", { name: "导入字体" })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("导入字体文件")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "使用默认字体" })).toHaveAttribute("aria-pressed", "true");
-    const systemOption = await within(fontPage).findByRole("button", { name: "使用Microsoft YaHei" });
-    expect(systemOption.querySelector(".font-picker-icon")).toHaveStyle({ fontFamily: '"Microsoft YaHei"' });
-    expect(fontPage.querySelector("small")).not.toBeInTheDocument();
-    expect(fontPage.querySelector(".font-picker-check")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("searchbox", { name: "搜索字体" }), { target: { value: "yahei" } });
-    expect(within(fontPage).queryByRole("button", { name: "使用Arial" })).not.toBeInTheDocument();
-    expect(within(fontPage).getByRole("button", { name: "使用默认字体" })).toBeInTheDocument();
-    fireEvent.click(systemOption);
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("set_user_preference", { preference: "sourceFont", value: sourceId }));
-    expect(source).toHaveTextContent("Microsoft YaHei");
-    expect(translation).toHaveTextContent("默认字体");
-    fireEvent.click(translation);
-    fireEvent.click(screen.getByRole("button", { name: "使用Arial" }));
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("set_user_preference", { preference: "translationFont", value: translationId }));
-    fireEvent.click(source);
-    expect(screen.getByRole("button", { name: "使用Microsoft YaHei" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "使用默认字体" }));
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("set_user_preference", { preference: "sourceFont", value: null }));
-    expect(translation).toHaveTextContent("Arial");
-    fireEvent.click(translation);
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(translation).toHaveTextContent("Arial");
-    expect(screen.getByRole("spinbutton", { name: "原文字号" })).toBeInTheDocument();
-    expect(screen.getByRole("spinbutton", { name: "译文字号" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "选择原文字体" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "选择译文字体" })).not.toBeInTheDocument();
+    const sourcePreview = container.querySelector(".font-size-preview-source");
+    const translationPreview = container.querySelector(".font-size-preview-translation");
+    await waitFor(() => expect(sourcePreview).toHaveStyle({ fontSize: "14px" }));
+    expect(translationPreview).toHaveStyle({ fontSize: "16px" });
+    fireEvent.click(screen.getByRole("button", { name: "增大原文字号" }));
+    fireEvent.click(screen.getByRole("button", { name: "增大译文字号" }));
+    await waitFor(() => expect(sourcePreview).toHaveStyle({ fontSize: "15px" }));
+    await waitFor(() => expect(translationPreview).toHaveStyle({ fontSize: "17px" }));
   });
 
   it("adjusts font sizes between 10px and 20px with keyboard and arrow buttons", async () => {
@@ -1101,7 +1072,6 @@ describe("App", () => {
         autoSelection: true,
         keepOnTop: false,
         themeMode: "light",
-        accentColor: "blue",
         sourceFontSize: 14,
         translationFontSize: 16,
       });
@@ -1151,7 +1121,6 @@ describe("App", () => {
         autoSelection: true,
         keepOnTop: false,
         themeMode: "light",
-        accentColor: "blue",
         sourceFontSize: 14,
         translationFontSize: 16,
       });

@@ -1,3 +1,4 @@
+import { Check, ChevronDown, Copy, Languages, Loader2, Scan } from "lucide-react";
 import { mergeTranslationSnapshot } from "../lib/translationSnapshots";
 import type { TargetLanguage } from "../lib/providerCatalog";
 import type { ProviderId } from "../lib/providerTypes";
@@ -5,17 +6,58 @@ import { isTauriDesktop, nativeInvoke, useUserPreferences } from "../hooks/useUs
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
-import appIcon from "../../src-tauri/icons/tray-icon.svg";
-import { type Translation, type TranslationError, type ActiveProviderChanged, settingsProvider, NO_ENABLED_PROVIDER_NOTICE, SETTINGS_PROVIDERS, withCustomProviderIdentity, translationResultKey, modelChoiceKey, DEFAULT_PROVIDER_ID, orderedProviderIds, orderProviderResults, containsCjk, translationLanguageClass, normalizeSourceText } from "../lib/providerCatalog";
-import { ProviderIcon, ModelPicker, preferenceNoticeMessage, Icon, ProviderSetupNotice, ExpandableText, QuickTranslateIcon, ReturnToFloatIcon, ModelRefreshIcon } from "../components/sharedUI";
+import {
+  type Translation,
+  type TranslationError,
+  type ActiveProviderChanged,
+  settingsProvider,
+  NO_ENABLED_PROVIDER_NOTICE,
+  SETTINGS_PROVIDERS,
+  withCustomProviderIdentity,
+  translationResultKey,
+  modelChoiceKey,
+  DEFAULT_PROVIDER_ID,
+  orderedProviderIds,
+  orderProviderResults,
+  containsCjk,
+  translationLanguageClass,
+  normalizeSourceText,
+} from "../lib/providerCatalog";
+import {
+  BrandMark,
+  ProviderIcon,
+  ModelPicker,
+  preferenceNoticeMessage,
+  Icon,
+  ProviderSetupNotice,
+  ExpandableText,
+  QuickTranslateIcon,
+  ReturnToFloatIcon,
+  ModelRefreshIcon,
+} from "../components/sharedUI";
 import { useWindowDrag } from "../hooks/useWindowDrag";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { ActionTooltip, TooltipProvider } from "@/components/ui/tooltip";
 
 type ProviderSummary = { providerId: ProviderId; vendorName: string; models: string[]; error: string | null };
 
 export function MainWindow() {
   const [result, setResult] = useState<Translation | null>(null);
   const [text, setText] = useState("");
-  const { keepOnTop, quickTranslateProvider, quickTranslateModel, providerOrder, screenshotShortcut, setKeepOnTop, preferencesError } = useUserPreferences();
+  const {
+    keepOnTop,
+    quickTranslateProvider,
+    quickTranslateModel,
+    sourceFontSize,
+    translationFontSize,
+    providerOrder,
+    screenshotShortcut,
+    setKeepOnTop,
+    preferencesError,
+  } = useUserPreferences();
   const [hasApiKey, setHasApiKey] = useState(false);
   const [activeProviderId, setActiveProviderId] = useState<ProviderId>(DEFAULT_PROVIDER_ID);
   const [activeProviderModel, setActiveProviderModel] = useState(SETTINGS_PROVIDERS[0].model);
@@ -30,6 +72,8 @@ export function MainWindow() {
   const directionChangeRequests = useRef(new Map<string, { revision: number }>());
   const [refreshingResultKeys, setRefreshingResultKeys] = useState<string[]>([]);
   const refreshingRequests = useRef(new Set<string>());
+  const [copiedResultKey, setCopiedResultKey] = useState<string | null>(null);
+  const copyFeedbackTimerRef = useRef<number | null>(null);
   const [expandedProviderIds, setExpandedProviderIds] = useState<string[]>([DEFAULT_PROVIDER_ID]);
   const [showQuickTranslate, setShowQuickTranslate] = useState(false);
   // Prepare the result view while capture hides the window; cancellation restores the draft.
@@ -74,45 +118,56 @@ export function MainWindow() {
         ])
           .then(([focused, minimized, cursor, position, size]) => {
             if (disposed || version !== focusCheckVersion || keepOnTop || focused || minimized || Date.now() < activationGraceUntilRef.current) return;
-            const insideWindow = cursor.x >= position.x
-              && cursor.x < position.x + size.width
-              && cursor.y >= position.y
-              && cursor.y < position.y + size.height;
+            const insideWindow =
+              cursor.x >= position.x &&
+              cursor.x < position.x + size.width &&
+              cursor.y >= position.y &&
+              cursor.y < position.y + size.height;
             if (!insideWindow) void nativeInvoke<void>("minimize_window").catch(() => undefined);
           })
           .catch(() => undefined);
       }, Math.max(250, activationGraceUntilRef.current - Date.now()));
     };
-    void windowHandle.onFocusChanged(({ payload: focused }) => {
-      if (disposed) return;
-      if (focused) {
-        activationGraceUntilRef.current = Date.now() + 400;
-        clearFocusLossTimer();
-        void nativeInvoke<Translation | null>("get_latest_translation")
-          .then((snapshot) => {
-            if (disposed || !snapshot || (snapshot.requestId ?? 0) < latestRequestId.current) return;
-            applyTranslationSnapshot(snapshot);
-          })
-          .catch(() => undefined);
-        return;
-      }
-      if (!keepOnTop) {
-        clearFocusLossTimer();
-        checkFocusLoss();
-      }
-    }).then((remove) => {
-      if (disposed) {
-        remove();
-      } else {
-        unlisten = remove;
-      }
-    }).catch(() => undefined);
+    void windowHandle
+      .onFocusChanged(({ payload: focused }) => {
+        if (disposed) return;
+        if (focused) {
+          activationGraceUntilRef.current = Date.now() + 400;
+          clearFocusLossTimer();
+          void nativeInvoke<Translation | null>("get_latest_translation")
+            .then((snapshot) => {
+              if (disposed || !snapshot || (snapshot.requestId ?? 0) < latestRequestId.current) return;
+              applyTranslationSnapshot(snapshot);
+            })
+            .catch(() => undefined);
+          return;
+        }
+        if (!keepOnTop) {
+          clearFocusLossTimer();
+          checkFocusLoss();
+        }
+      })
+      .then((remove) => {
+        if (disposed) {
+          remove();
+        } else {
+          unlisten = remove;
+        }
+      })
+      .catch(() => undefined);
     return () => {
       disposed = true;
       clearFocusLossTimer();
       unlisten?.();
     };
   }, [keepOnTop]);
+
+  useEffect(
+    () => () => {
+      if (copyFeedbackTimerRef.current !== null) window.clearTimeout(copyFeedbackTimerRef.current);
+    },
+    [],
+  );
 
   function acceptRequest(requestId?: number) {
     if (requestId !== undefined && requestId < latestRequestId.current) return false;
@@ -121,8 +176,7 @@ export function MainWindow() {
   }
 
   function translationIsPending(snapshot: Translation) {
-    return snapshot.results.length > 0
-      && snapshot.results.some((item) => !item.translation && !item.error);
+    return snapshot.results.length > 0 && snapshot.results.some((item) => !item.translation && !item.error);
   }
 
   function applyTranslationSnapshot(snapshot: Translation) {
@@ -161,8 +215,14 @@ export function MainWindow() {
     const entries = loaded ?? [];
     const failed = entries.filter((entry) => entry.error).length;
     if (failed) setNotice(`${failed} 个供应商配置读取失败，其余模型仍可使用。`);
-    setEnabledProviderModels(Object.fromEntries(entries.flatMap(({ providerId, models }) => models.length ? [[providerId, models]] : [])));
-    setEnabledProviderNames(Object.fromEntries(entries.flatMap(({ providerId, vendorName }) => vendorName?.trim() ? [[providerId, vendorName.trim()]] : [])));
+    setEnabledProviderModels(
+      Object.fromEntries(entries.flatMap(({ providerId, models }) => (models.length ? [[providerId, models]] : []))),
+    );
+    setEnabledProviderNames(
+      Object.fromEntries(
+        entries.flatMap(({ providerId, vendorName }) => (vendorName?.trim() ? [[providerId, vendorName.trim()]] : [])),
+      ),
+    );
     setHasApiKey(entries.some(({ models }) => models.length > 0));
   }
 
@@ -185,7 +245,7 @@ export function MainWindow() {
     });
     const screenshotListener = listen<string>("screenshot-status", ({ payload }) => {
       // OCR finishing does not mean the new translation batch is ready yet.
-      setScreenshotPhase((phase) => payload === "idle" && phase === "recognizing" ? "preparing" : payload);
+      setScreenshotPhase((phase) => (payload === "idle" && phase === "recognizing" ? "preparing" : payload));
     });
     const screenshotErrorListener = listen<TranslationError>("screenshot-error", ({ payload }) => {
       if (payload.requestId >= latestRequestId.current) {
@@ -231,11 +291,24 @@ export function MainWindow() {
       .catch(() => undefined);
     // Restore the previous result before replaying activation. Otherwise a late
     // snapshot could switch a recreated quick-translation window back to results.
-    void Promise.all([startedListener, screenshotListener, screenshotErrorListener,
-      resultListener, errorListener, windowListener, quickTranslateListener,
-      activeProviderListener, enabledProvidersListener, initialTranslation])
-      .then(() => { if (!disposed) return nativeInvoke<void>("translation_window_ready"); })
-      .catch((error) => { if (!disposed) setNotice(String(error)); });
+    void Promise.all([
+      startedListener,
+      screenshotListener,
+      screenshotErrorListener,
+      resultListener,
+      errorListener,
+      windowListener,
+      quickTranslateListener,
+      activeProviderListener,
+      enabledProvidersListener,
+      initialTranslation,
+    ])
+      .then(() => {
+        if (!disposed) return nativeInvoke<void>("translation_window_ready");
+      })
+      .catch((error) => {
+        if (!disposed) setNotice(String(error));
+      });
     return () => {
       disposed = true;
       providerLoadVersion.current += 1;
@@ -265,9 +338,14 @@ export function MainWindow() {
           applyTranslationSnapshot(snapshot);
         })
         .catch(() => undefined)
-        .finally(() => { pending = false; });
+        .finally(() => {
+          pending = false;
+        });
     }, 1500);
-    return () => { disposed = true; window.clearInterval(timer); };
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
   }, [result]);
 
   useEffect(() => {
@@ -279,18 +357,22 @@ export function MainWindow() {
     const preferredModels = quickTranslateProvider ? enabledProviderModels[quickTranslateProvider] ?? [] : [];
     if (quickTranslateProvider && preferredModels.length) {
       setQuickTranslateProviderId(quickTranslateProvider);
-      setQuickTranslateModelName(quickTranslateModel && preferredModels.includes(quickTranslateModel) ? quickTranslateModel : preferredModels[0]);
+      setQuickTranslateModelName(
+        quickTranslateModel && preferredModels.includes(quickTranslateModel) ? quickTranslateModel : preferredModels[0],
+      );
       return;
     }
     const fallbackProvider = enabledProviderIds.find((providerId) => (enabledProviderModels[providerId]?.length ?? 0) > 0);
     if (!fallbackProvider) return;
     setQuickTranslateProviderId(fallbackProvider);
-    setQuickTranslateModelName((current) => enabledProviderModels[fallbackProvider]?.includes(current) ? current : enabledProviderModels[fallbackProvider]![0]);
+    setQuickTranslateModelName((current) =>
+      enabledProviderModels[fallbackProvider]?.includes(current) ? current : enabledProviderModels[fallbackProvider]![0],
+    );
   }, [enabledProviderIds, enabledProviderModels, quickTranslateModel, quickTranslateProvider]);
 
   useEffect(() => {
     setEnabledProviderIds((current) => orderedProviderIds(providerOrder, current));
-    setResult((current) => current ? { ...current, results: orderProviderResults(current.results, providerOrder) } : current);
+    setResult((current) => (current ? { ...current, results: orderProviderResults(current.results, providerOrder) } : current));
   }, [providerOrder]);
 
   async function translate() {
@@ -305,7 +387,11 @@ export function MainWindow() {
     setNotice("");
     setExpandedProviderIds(enabledProviderIds);
     try {
-      const translated = await nativeInvoke<Translation>("translate_text", { text, provider: quickTranslateProviderId, model: quickTranslateModelName });
+      const translated = await nativeInvoke<Translation>("translate_text", {
+        text,
+        provider: quickTranslateProviderId,
+        model: quickTranslateModelName,
+      });
       if (attempt !== latestTranslationAttempt.current || !acceptRequest(translated.requestId)) return;
       applyTranslationSnapshot(translated);
     } catch (error) {
@@ -329,11 +415,21 @@ export function MainWindow() {
     setSwitchingResultKeys([...directionChangeRequests.current.keys()]);
     setNotice("");
     try {
-      const translated = await nativeInvoke<Translation>("change_translation_target", { requestId, provider: providerId, model, targetLanguage });
+      const translated = await nativeInvoke<Translation>("change_translation_target", {
+        requestId,
+        provider: providerId,
+        model,
+        targetLanguage,
+      });
       applyTranslationSnapshot(translated);
     } catch (error) {
-      if (directionChangeRequests.current.get(switchKey) === pending && latestRequestId.current === requestId
-          && !String(error).includes("已被更新的请求替代")) setNotice(String(error));
+      if (
+        directionChangeRequests.current.get(switchKey) === pending &&
+        latestRequestId.current === requestId &&
+        !String(error).includes("已被更新的请求替代")
+      ) {
+        setNotice(String(error));
+      }
     } finally {
       if (directionChangeRequests.current.get(switchKey) === pending) directionChangeRequests.current.delete(switchKey);
       setSwitchingResultKeys([...directionChangeRequests.current.keys()]);
@@ -361,6 +457,32 @@ export function MainWindow() {
     }
   }
 
+  async function copyTranslation(resultKey: string, translation: string) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(translation);
+      } else {
+        const area = document.createElement("textarea");
+        area.value = translation;
+        area.setAttribute("readonly", "");
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand("copy");
+        document.body.removeChild(area);
+      }
+      setCopiedResultKey(resultKey);
+      if (copyFeedbackTimerRef.current !== null) window.clearTimeout(copyFeedbackTimerRef.current);
+      copyFeedbackTimerRef.current = window.setTimeout(() => {
+        setCopiedResultKey((current) => (current === resultKey ? null : current));
+        copyFeedbackTimerRef.current = null;
+      }, 1500);
+    } catch {
+      setNotice("复制译文失败，请手动选中复制。");
+    }
+  }
+
   function openQuickTranslate() {
     setShowQuickTranslate(true);
     setNotice("");
@@ -385,109 +507,393 @@ export function MainWindow() {
     return provider && vendorName ? withCustomProviderIdentity(provider, vendorName) : provider;
   };
   const activeProviderDefinition = runtimeProvider(activeProviderId) ?? SETTINGS_PROVIDERS[0];
-  const activeProvider = { ...activeProviderDefinition, model: enabledProviderModels[activeProviderId]?.[0] ?? activeProviderModel ?? activeProviderDefinition.model };
+  const activeProvider = {
+    ...activeProviderDefinition,
+    model: enabledProviderModels[activeProviderId]?.[0] ?? activeProviderModel ?? activeProviderDefinition.model,
+  };
   const quickTranslateChoices = enabledProviderIds.flatMap((providerId) => {
     const provider = runtimeProvider(providerId);
-    return provider ? (enabledProviderModels[providerId] ?? []).map((model) => ({ id: modelChoiceKey(providerId, model), providerId, model, vendor: provider.vendor })) : [];
+    return provider
+      ? (enabledProviderModels[providerId] ?? []).map((model) => ({
+          id: modelChoiceKey(providerId, model),
+          providerId,
+          model,
+          vendor: provider.vendor,
+        }))
+      : [];
   });
-  return <main className="app-shell">
-    <header className="titlebar" onMouseDown={beginWindowDrag} onMouseUp={finishWindowDrag}>
-      <div className="titlebar-start">
-        <img className="app-icon" src={appIcon} alt="Duuink 翻译图标" />
-        <span className="app-name">Duuink</span>
-      </div>
-      <div className="titlebar-actions">
-        <button className="titlebar-icon-button" type="button" disabled={screenshotPhase !== "idle"}
-          aria-label="截图翻译" title={`截图翻译（${screenshotShortcut}，拖动框选，Esc 取消）`}
-          onClick={() => void nativeInvoke<void>("screenshot_translate").catch((error) => setNotice(String(error)))}>
-          <svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M8 8h8v8H8z" /></svg>
-        </button>
-        <button className={`titlebar-quick-action${quickTranslateVisible ? " is-active" : ""}`} type="button" onClick={toggleQuickTranslate} aria-label={quickTranslateVisible ? "返回悬浮翻译" : "快速翻译"} title={quickTranslateVisible ? "返回悬浮翻译" : "快速翻译"}>
-          {quickTranslateVisible ? <ReturnToFloatIcon /> : <QuickTranslateIcon />}
-        </button>
-        <button className={`titlebar-icon-button titlebar-pin${keepOnTop ? " is-active" : ""}`} type="button" onClick={() => setKeepOnTop(!keepOnTop)} aria-label={keepOnTop ? "取消置顶" : "置顶"} aria-pressed={keepOnTop} title={keepOnTop ? "取消置顶" : "置顶"}>
-          <Icon name="pin" />
-        </button>
-        <button className="titlebar-icon-button" onClick={() => void nativeInvoke("open_settings_window").catch((error) => setNotice(String(error)))} aria-label="更多操作">
-          <Icon name="menu" />
-        </button>
-        <button className="titlebar-icon-button titlebar-minimize" type="button" onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)} aria-label="最小化" title="最小化">
-          <Icon name="minimize" />
-        </button>
-        <button className="titlebar-icon-button titlebar-close" type="button" onClick={() => void nativeInvoke("hide_window")} aria-label="关闭" title="关闭翻译窗口">
-          <Icon name="close" />
-        </button>
-      </div>
-    </header>
-    <section className={`content${quickTranslateVisible ? " quick-content" : ""}`}>
-      {quickTranslateVisible ? <div className="quick-translate-page">
-        {!hasApiKey && <ProviderSetupNotice onOpenError={setNotice} />}
-        <div className="quick-model-picker"><ModelPicker value={modelChoiceKey(quickTranslateProviderId, quickTranslateModelName)} choices={quickTranslateChoices} onChange={(choice) => { setQuickTranslateProviderId(choice.providerId); setQuickTranslateModelName(choice.model); }} ariaLabel="选择翻译模型" disabled={!quickTranslateChoices.length} /></div>
-        <div className="input-card">
-          <textarea autoComplete="off" id="translation-input" aria-label="输入文本" className={`${text.trim() && !containsCjk(text) ? "is-english" : "is-chinese"}${/[A-Za-z]/.test(text) ? " is-mixed-language" : ""}`} value={text} onChange={(event) => setText(event.target.value)} placeholder="输入要翻译的内容…" />
-        </div>
-        <div className="quick-translate-action"><span className="character-count">{text.length} 字符</span><button className="primary" disabled={loading || !text.trim()} onClick={() => void translate()}>{loading ? "翻译中…" : "翻译"}</button></div>
-      </div> : screenshotPhase !== "idle" ? <div className="notice" role="status">
-        {screenshotPhase === "recognizing" ? "正在本地识别截图文字…" : "正在准备截图翻译…"}
-      </div> : result ? <div className="translation-result">
-        <div className="provider-list">
-          {result.results.map((providerResult) => {
-            const providerDefinition = runtimeProvider(providerResult.providerId) ?? activeProvider;
-            const provider = { ...providerDefinition, model: providerResult.model || providerDefinition.model };
-            const resultKey = translationResultKey(providerResult);
-            const isOpen = expandedProviderIds.includes(resultKey);
-            const targetLanguage = providerResult.targetLanguage ?? result.targetLanguage ?? (containsCjk(result.source) ? "en" : "zh");
-            const switching = switchingResultKeys.includes(`${result.requestId}:${resultKey}`);
-            const directionLabel = `当前译为${targetLanguage === "zh" ? "中文" : "英文"}，切换为${targetLanguage === "zh" ? "英文" : "中文"}（仅此模型）`;
-            return <article className={`provider-card${isOpen ? " is-open" : ""} is-active`} key={resultKey}>
-              <div className="provider-card-header">
-                <button className="provider-header" onClick={() => setExpandedProviderIds((ids) => isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey])} aria-expanded={isOpen}>
-                  <ProviderIcon provider={provider} />
-                  <span className="provider-heading"><strong>{provider.model}/{provider.vendor}</strong></span>
-                </button>
-                <button className="provider-direction-button" type="button"
-                  aria-label={`${provider.vendor} 的 ${provider.model}：${directionLabel}`}
-                  aria-busy={switching}
-                  disabled={switching || !result.requestId}
-                  title={switching ? "正在切换翻译方向…" : directionLabel}
-                  onClick={() => void switchTarget(providerResult.providerId, providerResult.model, targetLanguage === "zh" ? "en" : "zh")}
-                >
-                  {/* Lucide Languages, ISC license; see assets/ui/NOTICE.md. */}
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m5 8 6 6" />
-                    <path d="m4 14 6-6 2-3" />
-                    <path d="M2 5h12" />
-                    <path d="M7 2h1" />
-                    <path d="m22 22-5-10-5 10" />
-                    <path d="M14 18h6" />
-                  </svg>
-                </button>
-                <button className="provider-refresh-button" type="button" onClick={() => void refreshModel(providerResult.providerId, providerResult.model)} disabled={(!providerResult.translation && !providerResult.error) || refreshingResultKeys.includes(`${result.requestId}:${resultKey}`)} aria-label={`重新翻译 ${provider.vendor} 的 ${provider.model}`} title="重新翻译"><ModelRefreshIcon /></button>
-                <button className="provider-collapse-button" type="button" onClick={() => setExpandedProviderIds((ids) => isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey])} aria-label={`${isOpen ? "收起" : "展开"} ${provider.vendor} 的 ${provider.model}`} aria-expanded={isOpen}><Icon name="chevron" /></button>
-              </div>
-              {isOpen && <div className="provider-body" aria-busy={!providerResult.translation && !providerResult.error && loading}>
-                <div className="text-line"><ExpandableText kind="source" text={normalizeSourceText(result.source)} /></div>
-                <div className="text-line translation-line">
-                  {providerResult.translation
-                    ? <div className="translation-reveal" key={providerResult.translation}>
-                      <div className="translation-reveal-inner">
-                        <ExpandableText kind="translation" text={providerResult.translation} textClassName={translationLanguageClass(result.source, targetLanguage)} />
-                      </div>
-                    </div>
-                    : <div className="provider-placeholder" role="status" aria-live="polite"><span className="placeholder-dot" />{providerResult.error ?? (loading ? "翻译中…" : "翻译失败")}</div>}
-                </div>
-              </div>}
-            </article>;
-          })}
-        </div>
-      </div> : <div className="floating-empty-state">
-        <div className="floating-empty-mark" aria-hidden="true"><QuickTranslateIcon /></div>
-        <h1>选中文本即可翻译</h1>
-        <p className="hint">点击选区旁的悬浮按钮开始翻译</p>
-      </div>}{notice && !(quickTranslateVisible && !hasApiKey && notice === NO_ENABLED_PROVIDER_NOTICE) && (notice === NO_ENABLED_PROVIDER_NOTICE
-        ? <ProviderSetupNotice onOpenError={setNotice} />
-        : <p className="notice" role="status">{notice}</p>)}
-    </section>
-  </main>;
-}
 
+  return (
+    <TooltipProvider delayDuration={350}>
+      <main className="app-shell flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+        <header
+          className="titlebar flex h-11 shrink-0 select-none items-center justify-between gap-2 border-b border-border bg-sidebar/80 px-3.5"
+          onMouseDown={beginWindowDrag}
+          onMouseUp={finishWindowDrag}
+        >
+          <div className="titlebar-start flex min-w-0 items-center gap-2">
+            <BrandMark
+              className="app-icon size-[18px] shrink-0 text-foreground opacity-90"
+              ariaLabel="Duuink 翻译图标"
+            />
+            <span className="app-name max-w-[120px] truncate text-[13.5px] font-semibold tracking-tight text-foreground">
+              Duuink
+            </span>
+          </div>
+          <div className="titlebar-actions flex items-center gap-0.5">
+            <ActionTooltip label={`截图翻译（${screenshotShortcut}）`}>
+              <button
+                className="titlebar-icon-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                type="button"
+                disabled={screenshotPhase !== "idle"}
+                aria-label="截图翻译"
+                onClick={() => void nativeInvoke<void>("screenshot_translate").catch((error) => setNotice(String(error)))}
+              >
+                <Scan className="ui-icon size-[15px]" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </ActionTooltip>
+            <ActionTooltip label={quickTranslateVisible ? "返回悬浮翻译" : "快速翻译"}>
+              <button
+                className={cn(
+                  "titlebar-quick-action inline-grid size-7 place-items-center rounded-[7px] transition-all duration-150",
+                  quickTranslateVisible
+                    ? "is-active bg-card text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+                type="button"
+                onClick={toggleQuickTranslate}
+                aria-label={quickTranslateVisible ? "返回悬浮翻译" : "快速翻译"}
+              >
+                {quickTranslateVisible ? <ReturnToFloatIcon /> : <QuickTranslateIcon />}
+              </button>
+            </ActionTooltip>
+            <ActionTooltip label={keepOnTop ? "取消置顶" : "置顶"}>
+              <button
+                className={cn(
+                  "titlebar-icon-button titlebar-pin inline-grid size-7 place-items-center rounded-[7px] transition-all duration-150",
+                  keepOnTop
+                    ? "is-active bg-card text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+                type="button"
+                onClick={() => setKeepOnTop(!keepOnTop)}
+                aria-label={keepOnTop ? "取消置顶" : "置顶"}
+                aria-pressed={keepOnTop}
+              >
+                <Icon name="pin" />
+              </button>
+            </ActionTooltip>
+            <ActionTooltip label="设置">
+              <button
+                className="titlebar-icon-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
+                type="button"
+                onClick={() => void nativeInvoke("open_settings_window").catch((error) => setNotice(String(error)))}
+                aria-label="更多操作"
+              >
+                <Icon name="menu" />
+              </button>
+            </ActionTooltip>
+            <Separator orientation="vertical" className="mx-1 h-3.5" />
+            <ActionTooltip label="最小化">
+              <button
+                className="titlebar-icon-button titlebar-minimize inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
+                type="button"
+                onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)}
+                aria-label="最小化"
+              >
+                <Icon name="minimize" />
+              </button>
+            </ActionTooltip>
+            <ActionTooltip label="关闭翻译窗口">
+              <button
+                className="titlebar-icon-button titlebar-close inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors duration-150 hover:bg-destructive/10 hover:text-destructive"
+                type="button"
+                onClick={() => void nativeInvoke("hide_window")}
+                aria-label="关闭"
+              >
+                <Icon name="close" />
+              </button>
+            </ActionTooltip>
+          </div>
+        </header>
+
+        <section
+          className={cn(
+            "content flex flex-1 flex-col overflow-y-auto",
+            quickTranslateVisible ? "quick-content overflow-y-hidden bg-canvas p-3.5" : "bg-background px-4 py-3.5",
+          )}
+        >
+          {quickTranslateVisible ? (
+            <div className="quick-translate-page flex flex-1 flex-col gap-3">
+              {!hasApiKey && <ProviderSetupNotice onOpenError={setNotice} />}
+              <Card className="input-card flex flex-1 flex-col overflow-hidden transition-all duration-150 focus-within:border-foreground/35 focus-within:ring-[3px] focus-within:ring-ring/15">
+                <textarea
+                  autoComplete="off"
+                  id="translation-input"
+                  aria-label="输入文本"
+                  className={cn(
+                    "min-h-[120px] w-full flex-1 resize-none border-0 bg-transparent px-4 py-3.5 text-foreground placeholder:text-muted-foreground/55 focus:outline-none",
+                    text.trim() && !containsCjk(text) ? "is-english translation-english" : "is-chinese",
+                    /[A-Za-z]/.test(text) && "is-mixed-language",
+                  )}
+                  style={{ fontSize: `${sourceFontSize}px` }}
+                  value={text}
+                  onChange={(event) => setText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !loading && text.trim()) {
+                      event.preventDefault();
+                      void translate();
+                    }
+                  }}
+                  placeholder="输入要翻译的内容…"
+                />
+                <div className="quick-translate-action flex items-center justify-between gap-2 border-t border-border bg-surface-subtle/60 px-3 py-2">
+                <div className="quick-model-picker flex min-w-0 items-center gap-2">
+                  <ModelPicker
+                    variant="ghost"
+                    side="top"
+                    value={modelChoiceKey(quickTranslateProviderId, quickTranslateModelName)}
+                    choices={quickTranslateChoices}
+                    onChange={(choice) => {
+                      setQuickTranslateProviderId(choice.providerId);
+                      setQuickTranslateModelName(choice.model);
+                    }}
+                    ariaLabel="选择翻译模型"
+                    disabled={!quickTranslateChoices.length}
+                  />
+                  <span className="character-count shrink-0 text-[11px] tabular-nums text-muted-foreground/75">
+                    {text.length} 字符
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  className="primary h-7 shrink-0 px-3 text-xs"
+                  disabled={loading || !text.trim()}
+                  onClick={() => void translate()}
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="size-3.5 animate-spin" strokeWidth={1.6} aria-hidden="true" />
+                      翻译中…
+                    </>
+                  ) : (
+                    "翻译"
+                  )}
+                </Button>
+              </div>
+            </Card>
+          </div>
+        ) : screenshotPhase !== "idle" ? (
+          <div className="notice flex items-center gap-2 py-3 text-[13px] text-muted-foreground" role="status">
+            <Loader2 className="size-4 animate-spin text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+            <span>{screenshotPhase === "recognizing" ? "正在本地识别截图文字…" : "正在准备截图翻译…"}</span>
+          </div>
+        ) : result ? (
+          <div className="translation-result">
+            <div className="provider-list divide-y divide-border">
+              {result.results.map((providerResult, index) => {
+                const providerDefinition = runtimeProvider(providerResult.providerId) ?? activeProvider;
+                const provider = { ...providerDefinition, model: providerResult.model || providerDefinition.model };
+                const resultKey = translationResultKey(providerResult);
+                const isOpen = expandedProviderIds.includes(resultKey);
+                const targetLanguage =
+                  providerResult.targetLanguage ?? result.targetLanguage ?? (containsCjk(result.source) ? "en" : "zh");
+                const switching = switchingResultKeys.includes(`${result.requestId}:${resultKey}`);
+                const refreshing = refreshingResultKeys.includes(`${result.requestId}:${resultKey}`);
+                const isCopied = copiedResultKey === resultKey;
+                const directionLabel = `当前译为${targetLanguage === "zh" ? "中文" : "英文"}，切换为${targetLanguage === "zh" ? "英文" : "中文"}（仅此模型）`;
+                return (
+                  <article
+                    className={cn(
+                      "provider-card is-active",
+                      index === 0 ? "pb-3.5 pt-0.5" : "py-3.5",
+                      isOpen && "is-open",
+                    )}
+                    key={resultKey}
+                  >
+                    {isOpen && (
+                      <div
+                        className="provider-body space-y-2.5"
+                        aria-busy={!providerResult.translation && !providerResult.error && loading}
+                      >
+                        <div className="text-line">
+                          <ExpandableText
+                            kind="source"
+                            text={normalizeSourceText(result.source)}
+                            fontSize={sourceFontSize}
+                          />
+                        </div>
+                        <div className="text-line translation-line pt-0.5">
+                          {providerResult.translation ? (
+                            <div className="translation-reveal" key={providerResult.translation}>
+                              <div className="translation-reveal-inner">
+                                <ExpandableText
+                                  kind="translation"
+                                  text={providerResult.translation}
+                                  textClassName={translationLanguageClass(result.source, targetLanguage)}
+                                  fontSize={translationFontSize}
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <div
+                              className={cn(
+                                "provider-placeholder flex items-center gap-2 text-[13px]",
+                                providerResult.error ? "text-destructive" : "text-muted-foreground",
+                              )}
+                              role="status"
+                              aria-live="polite"
+                            >
+                              {!providerResult.error && loading ? (
+                                <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" strokeWidth={1.6} aria-hidden="true" />
+                              ) : (
+                                <span
+                                  className={cn(
+                                    "placeholder-dot inline-block size-1.5 shrink-0 rounded-full",
+                                    providerResult.error ? "bg-destructive" : "bg-muted-foreground/50",
+                                  )}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{providerResult.error ?? (loading ? "翻译中…" : "翻译失败")}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div
+                      className={cn(
+                        "provider-card-header flex items-center justify-between gap-1",
+                        isOpen && "mt-2.5 pt-1",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        className="provider-header -ml-1 flex min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-1 py-0.5 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
+                        onClick={() =>
+                          setExpandedProviderIds((ids) =>
+                            isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey],
+                          )
+                        }
+                        aria-expanded={isOpen}
+                      >
+                        <ProviderIcon provider={provider} size="xs" />
+                        <span className="provider-heading min-w-0 flex-1 truncate">
+                          <strong className="block truncate text-xs font-medium text-muted-foreground">
+                            {provider.model}/{provider.vendor}
+                          </strong>
+                        </span>
+                      </button>
+                      {providerResult.translation && (
+                        <ActionTooltip label={isCopied ? "已复制" : "复制译文"}>
+                          <button
+                            className={cn(
+                              "provider-copy-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] transition-colors",
+                              isCopied
+                                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                            )}
+                            type="button"
+                            aria-label={isCopied ? "已复制译文" : `复制 ${provider.vendor} 的 ${provider.model} 译文`}
+                            onClick={() => void copyTranslation(resultKey, providerResult.translation!)}
+                          >
+                            {isCopied ? (
+                              <Check className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
+                            ) : (
+                              <Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                            )}
+                          </button>
+                        </ActionTooltip>
+                      )}
+                      <ActionTooltip label={switching ? "正在切换翻译方向…" : directionLabel}>
+                        <button
+                          className="provider-direction-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+                          type="button"
+                          aria-label={`${provider.vendor} 的 ${provider.model}：${directionLabel}`}
+                          aria-busy={switching}
+                          disabled={switching || !result.requestId}
+                          onClick={() =>
+                            void switchTarget(
+                              providerResult.providerId,
+                              providerResult.model,
+                              targetLanguage === "zh" ? "en" : "zh",
+                            )
+                          }
+                        >
+                          <Languages
+                            className={cn("size-3.5", switching && "animate-pulse text-foreground")}
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </ActionTooltip>
+                      <ActionTooltip label="重新翻译">
+                        <button
+                          className="provider-refresh-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+                          type="button"
+                          onClick={() => void refreshModel(providerResult.providerId, providerResult.model)}
+                          disabled={(!providerResult.translation && !providerResult.error) || refreshing}
+                          aria-label={`重新翻译 ${provider.vendor} 的 ${provider.model}`}
+                        >
+                          <span className={cn(refreshing && "animate-spin")}>
+                            <ModelRefreshIcon />
+                          </span>
+                        </button>
+                      </ActionTooltip>
+                      <button
+                        className="provider-collapse-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                        type="button"
+                        onClick={() =>
+                          setExpandedProviderIds((ids) =>
+                            isOpen ? ids.filter((id) => id !== resultKey) : [...ids, resultKey],
+                          )
+                        }
+                        aria-label={`${isOpen ? "收起" : "展开"} ${provider.vendor} 的 ${provider.model}`}
+                        aria-expanded={isOpen}
+                      >
+                        <ChevronDown
+                          className={cn("size-3.5 transition-transform duration-150", !isOpen && "-rotate-90")}
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="floating-empty-state flex flex-1 flex-col items-center justify-center px-6 py-8 text-center">
+            <div
+              className="floating-empty-mark mb-4 inline-grid size-11 place-items-center rounded-2xl border border-border bg-card text-muted-foreground shadow-[var(--shadow-card)]"
+              aria-hidden="true"
+            >
+              <QuickTranslateIcon />
+            </div>
+            <h1 className="mb-1 text-[15px] font-semibold tracking-tight text-foreground">选中文本即可翻译</h1>
+            <p className="hint max-w-[260px] text-xs leading-relaxed text-muted-foreground">
+              点击选区旁的悬浮按钮开始翻译
+            </p>
+          </div>
+        )}
+        {notice &&
+          !(quickTranslateVisible && !hasApiKey && notice === NO_ENABLED_PROVIDER_NOTICE) &&
+          (notice === NO_ENABLED_PROVIDER_NOTICE ? (
+            <div className="mt-3">
+              <ProviderSetupNotice onOpenError={setNotice} />
+            </div>
+          ) : (
+            <p
+              className="notice mt-3 rounded-[10px] border border-border bg-surface-subtle px-3.5 py-2.5 text-xs text-muted-foreground"
+              role="status"
+            >
+              {notice}
+            </p>
+          ))}
+        </section>
+      </main>
+    </TooltipProvider>
+  );
+}

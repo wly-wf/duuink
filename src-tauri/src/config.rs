@@ -3,7 +3,7 @@ use keyring::{Entry, Error as KeyringError};
 use serde::{Deserialize, Serialize};
 use crate::{
     custom_providers::{self, custom_provider_ids, is_custom_provider},
-    desktop::{shortcuts, system_fonts},
+    desktop::shortcuts,
     ocr::{enhanced as enhanced_ocr, wechat as wechat_ocr},
     translation::{
         api::{normalize_provider_base_url, validate_base_url},
@@ -54,17 +54,6 @@ pub(crate) enum ThemeMode {
     System,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum AccentColor {
-    #[default]
-    Blue,
-    Purple,
-    Green,
-    Orange,
-    Rose,
-}
-
 pub(crate) fn default_source_font_size() -> u8 { 14 }
 pub(crate) fn default_translation_font_size() -> u8 { 16 }
 pub(crate) fn default_proxy_host() -> String { "127.0.0.1".to_string() }
@@ -87,16 +76,10 @@ pub(crate) struct UserPreferences {
     pub(crate) quick_translate_model: Option<String>,
     #[serde(default)]
     pub(crate) theme_mode: ThemeMode,
-    #[serde(default)]
-    pub(crate) accent_color: AccentColor,
     #[serde(default = "default_source_font_size")]
     pub(crate) source_font_size: u8,
     #[serde(default = "default_translation_font_size")]
     pub(crate) translation_font_size: u8,
-    #[serde(default, deserialize_with = "system_fonts::deserialize_selection")]
-    pub(crate) source_font: Option<String>,
-    #[serde(default, deserialize_with = "system_fonts::deserialize_selection")]
-    pub(crate) translation_font: Option<String>,
     #[serde(default = "shortcuts::default_shortcut", deserialize_with = "shortcuts::deserialize_shortcut")]
     pub(crate) selection_shortcut: String,
     #[serde(default = "shortcuts::default_screenshot_shortcut", deserialize_with = "shortcuts::deserialize_screenshot_shortcut")]
@@ -137,11 +120,8 @@ impl Default for UserPreferences {
             quick_translate_provider: None,
             quick_translate_model: None,
             theme_mode: ThemeMode::System,
-            accent_color: AccentColor::Blue,
             source_font_size: default_source_font_size(),
             translation_font_size: default_translation_font_size(),
-            source_font: None,
-            translation_font: None,
             selection_shortcut: shortcuts::default_shortcut(),
             screenshot_shortcut: shortcuts::default_screenshot_shortcut(),
             quick_translate_shortcut: shortcuts::default_quick_translate_shortcut(),

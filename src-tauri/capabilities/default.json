@@ -5,6 +5,7 @@
   "windows": ["main", "selection-float", "settings", "add-provider"],
   "permissions": [
     "core:default",
-    "core:window:allow-start-dragging"
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging"
   ]
 }

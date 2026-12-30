@@ -14,10 +14,11 @@ use custom_providers::{
 use desktop::{
     autostart,
     native_frame::{
-        configure_standard_window_frame, standard_window_background, window_uses_dark_theme,
+        configure_standard_window_frame, standard_window_background,
+        update_standard_window_appearance, window_uses_dark_theme,
     },
-    shortcuts, single_instance, system_fonts,
-    window_layout::fit_settings_window,
+    shortcuts, single_instance,
+    window_layout::fit_resizable_window,
 };
 use ocr::{enhanced as enhanced_ocr, screenshot, wechat as wechat_ocr};
 use selection::{
@@ -61,9 +62,19 @@ const FLOAT_SIZE: i32 = FLOAT_BUTTON_SIZE + 4;
 pub(crate) const FLOAT_PADDING: i32 = (FLOAT_SIZE - FLOAT_BUTTON_SIZE) / 2;
 const FLOAT_ANCHOR_GAP: i32 = 10;
 const FLOAT_ANCHOR_VERTICAL_GAP: i32 = 18;
-const TRANSLATION_WINDOW_WIDTH: f64 = 480.0;
-const TRANSLATION_WINDOW_HEIGHT: f64 = 660.0;
-pub(crate) const FLOAT_CORNER_RADIUS: i32 = 10;
+const TRANSLATION_WINDOW_WIDTH: f64 = 440.0;
+const TRANSLATION_WINDOW_HEIGHT: f64 = 460.0;
+const TRANSLATION_WINDOW_MIN_WIDTH: f64 = 340.0;
+const TRANSLATION_WINDOW_MIN_HEIGHT: f64 = 280.0;
+const SETTINGS_WINDOW_WIDTH: f64 = 960.0;
+const SETTINGS_WINDOW_HEIGHT: f64 = 680.0;
+const SETTINGS_WINDOW_MIN_WIDTH: f64 = 640.0;
+const SETTINGS_WINDOW_MIN_HEIGHT: f64 = 480.0;
+const ADD_PROVIDER_WINDOW_WIDTH: f64 = 560.0;
+const ADD_PROVIDER_WINDOW_HEIGHT: f64 = 560.0;
+const ADD_PROVIDER_WINDOW_MIN_WIDTH: f64 = 460.0;
+const ADD_PROVIDER_WINDOW_MIN_HEIGHT: f64 = 460.0;
+pub(crate) const FLOAT_CORNER_RADIUS: i32 = 14;
 
 static NEXT_TRANSLATION_REQUEST_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -120,8 +131,8 @@ fn shape_float_window_as_round_rect(
             client.top,
             client.right,
             client.bottom,
-            physical_float_metric(FLOAT_CORNER_RADIUS * 2, scale_factor),
-            physical_float_metric(FLOAT_CORNER_RADIUS * 2, scale_factor),
+            physical_float_metric(FLOAT_SIZE, scale_factor),
+            physical_float_metric(FLOAT_SIZE, scale_factor),
         )
     };
     if region.is_invalid() {
@@ -576,7 +587,7 @@ fn show_translation_window(app: &AppHandle, open_quick_translate: bool) {
 
 fn activate_translation_window(app: &AppHandle, open_quick_translate: bool) -> Result<(), String> {
     let window = ensure_translation_window(app)?;
-    lock_translation_window(&window)?;
+    configure_translation_window(&window)?;
     let preferences = current_preferences(app);
     let appearance = current_window_appearance(app);
     configure_standard_window_frame(&window, appearance.dark, appearance.follow_system)?;
@@ -616,6 +627,14 @@ fn translation_window_ready(app: AppHandle, window: WebviewWindow) -> Result<(),
 }
 
 fn handle_resident_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if matches!(event, tauri::WindowEvent::ThemeChanged(_)) {
+        sync_tray_icon_theme(window.app_handle());
+    }
+    if matches!(event, tauri::WindowEvent::Resized(_)) && window.label() == "settings" {
+        if let Ok(maximized) = window.is_maximized() {
+            let _ = window.emit_to(window.label(), "window-maximized-changed", maximized);
+        }
+    }
     if matches!(window.label(), "main" | "selection-float") {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             // These windows back the tray and mouse hook throughout the session.
@@ -725,21 +744,26 @@ fn capture_float_placement(app: &AppHandle) -> Result<FloatPlacement, String> {
 /// locked logical window size and the float monitor's scale factor, so a
 /// stale or hidden window state cannot skew the result.
 fn position_translation_window(window: &WebviewWindow, placement: FloatPlacement) -> Result<(), String> {
-    let width = (TRANSLATION_WINDOW_WIDTH * placement.scale_factor).round().max(1.0) as u32;
-    let height = (TRANSLATION_WINDOW_HEIGHT * placement.scale_factor).round().max(1.0) as u32;
+    let current = window.outer_size().ok().filter(|size| size.width > 0 && size.height > 0);
+    let width = current
+        .map(|size| size.width)
+        .unwrap_or_else(|| (TRANSLATION_WINDOW_WIDTH * placement.scale_factor).round().max(1.0) as u32);
+    let height = current
+        .map(|size| size.height)
+        .unwrap_or_else(|| (TRANSLATION_WINDOW_HEIGHT * placement.scale_factor).round().max(1.0) as u32);
     let position = translation_window_position(placement, width, height);
     window.set_position(Position::Physical(PhysicalPosition::new(position.x, position.y)))
         .map_err(|error| error.to_string())
 }
 
-fn lock_translation_window(window: &WebviewWindow) -> Result<(), String> {
+fn configure_translation_window(window: &WebviewWindow) -> Result<(), String> {
     window
-        .set_size(Size::Logical(LogicalSize::new(
-            TRANSLATION_WINDOW_WIDTH,
-            TRANSLATION_WINDOW_HEIGHT,
-        )))
+        .set_min_size(Some(Size::Logical(LogicalSize::new(
+            TRANSLATION_WINDOW_MIN_WIDTH,
+            TRANSLATION_WINDOW_MIN_HEIGHT,
+        ))))
         .map_err(|error| error.to_string())?;
-    window.set_resizable(false).map_err(|error| error.to_string())?;
+    window.set_resizable(true).map_err(|error| error.to_string())?;
     window.set_minimizable(true).map_err(|error| error.to_string())
 }
 
@@ -833,7 +857,7 @@ async fn translate_and_display(
         *latest = Some(pending_result.clone());
     }
     let window = ensure_translation_window(&app)?;
-    lock_translation_window(&window)?;
+    configure_translation_window(&window)?;
     let appearance = current_window_appearance(&app);
     configure_standard_window_frame(&window, appearance.dark, appearance.follow_system)?;
     if let Some(placement) = float_placement {
@@ -1340,28 +1364,6 @@ async fn set_user_preference(
                     _ => return Err("themeMode must be light, dark, or system".to_string()),
                 };
             }
-            "accentColor" => {
-                updated.accent_color = match value.as_str() {
-                    Some("blue") => AccentColor::Blue,
-                    Some("purple") => AccentColor::Purple,
-                    Some("green") => AccentColor::Green,
-                    Some("orange") => AccentColor::Orange,
-                    Some("rose") => AccentColor::Rose,
-                    _ => {
-                        return Err(
-                            "accentColor must be blue, purple, green, orange, or rose".to_string(),
-                        )
-                    }
-                };
-            }
-            "sourceFont" | "translationFont" => {
-                let font = if value.is_null() { None } else {
-                    let id = value.as_str().ok_or("字体标识格式错误。")?;
-                    system_fonts::resolve(id)?;
-                    Some(id.to_string())
-                };
-                if preference == "sourceFont" { updated.source_font = font; } else { updated.translation_font = font; }
-            }
             "sourceFontSize" => {
                 let size = value.as_u64()
                     .ok_or_else(|| "sourceFontSize must be an integer".to_string())?;
@@ -1509,12 +1511,29 @@ fn minimize_window(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn toggle_maximize_window(window: WebviewWindow) -> Result<bool, String> {
+    let maximized = window.is_maximized().map_err(|error| error.to_string())?;
+    if maximized {
+        window.unmaximize().map_err(|error| error.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|error| error.to_string())?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn is_window_maximized(window: WebviewWindow) -> Result<bool, String> {
+    window.is_maximized().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn set_window_appearance(
     window: WebviewWindow,
     dark: bool,
     follow_system: bool,
 ) -> Result<(), String> {
-    configure_standard_window_frame(&window, dark, follow_system)
+    update_standard_window_appearance(&window, dark, follow_system)
 }
 
 fn show_settings_window(app: &AppHandle) -> Result<(), String> {
@@ -1525,9 +1544,20 @@ fn reveal_settings_window(app: &AppHandle, window: &WebviewWindow) -> Result<(),
     let appearance = current_window_appearance(app);
     let dark = appearance.dark;
     let follow_system = appearance.follow_system;
-    fit_settings_window(window, 1120.0, 760.0)?;
-    window.set_resizable(false).map_err(|error| error.to_string())?;
+    let maximized = window.is_maximized().unwrap_or(false);
+    if !maximized {
+        fit_resizable_window(
+            window,
+            SETTINGS_WINDOW_WIDTH,
+            SETTINGS_WINDOW_HEIGHT,
+            SETTINGS_WINDOW_MIN_WIDTH,
+            SETTINGS_WINDOW_MIN_HEIGHT,
+            true,
+        )?;
+    }
+    window.set_resizable(true).map_err(|error| error.to_string())?;
     window.set_minimizable(true).map_err(|error| error.to_string())?;
+    window.set_maximizable(true).map_err(|error| error.to_string())?;
     configure_standard_window_frame(window, dark, follow_system)?;
     window.set_always_on_top(false).map_err(|error| error.to_string())?;
     window.unminimize().map_err(|error| error.to_string())?;
@@ -1556,8 +1586,8 @@ fn ensure_settings_window(app: &AppHandle, requested: bool) -> Result<(), String
     let follow_system = appearance.follow_system;
 
     let window = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html".into()))
-        .inner_size(1120.0, 760.0)
-        .min_inner_size(900.0, 620.0)
+        .inner_size(SETTINGS_WINDOW_WIDTH, SETTINGS_WINDOW_HEIGHT)
+        .min_inner_size(SETTINGS_WINDOW_MIN_WIDTH, SETTINGS_WINDOW_MIN_HEIGHT)
         .title("Duuink 设置")
         .decorations(false)
         .shadow(true)
@@ -1571,7 +1601,8 @@ fn ensure_settings_window(app: &AppHandle, requested: bool) -> Result<(), String
         .always_on_top(false)
         .skip_taskbar(false)
         .minimizable(true)
-        .resizable(false)
+        .maximizable(true)
+        .resizable(true)
         .focused(false)
         .visible(false)
         .on_page_load(move |window, payload| {
@@ -1588,8 +1619,17 @@ fn ensure_settings_window(app: &AppHandle, requested: bool) -> Result<(), String
                 ) {
                     eprintln!("Settings custom frame refresh failed: {error}");
                 }
-                if let Err(error) = fit_settings_window(&window, 1120.0, 760.0) {
-                    eprintln!("Settings window sizing failed: {error}");
+                if !window.is_maximized().unwrap_or(false) {
+                    if let Err(error) = fit_resizable_window(
+                        &window,
+                        SETTINGS_WINDOW_WIDTH,
+                        SETTINGS_WINDOW_HEIGHT,
+                        SETTINGS_WINDOW_MIN_WIDTH,
+                        SETTINGS_WINDOW_MIN_HEIGHT,
+                        false,
+                    ) {
+                        eprintln!("Settings window sizing failed: {error}");
+                    }
                 }
                 if let Err(error) = window.set_always_on_top(false) {
                     eprintln!("Settings window topmost reset after page load failed: {error}");
@@ -1633,8 +1673,8 @@ fn show_add_provider_window(app: &AppHandle, requested: bool) -> Result<(), Stri
 
     let settings_parent = app.get_webview_window("settings");
     let builder = WebviewWindowBuilder::new(app, "add-provider", WebviewUrl::App("index.html".into()))
-        .inner_size(640.0, 600.0)
-        .min_inner_size(560.0, 580.0)
+        .inner_size(ADD_PROVIDER_WINDOW_WIDTH, ADD_PROVIDER_WINDOW_HEIGHT)
+        .min_inner_size(ADD_PROVIDER_WINDOW_MIN_WIDTH, ADD_PROVIDER_WINDOW_MIN_HEIGHT)
         .title("添加自定义供应商")
         .decorations(false)
         .shadow(true)
@@ -1648,7 +1688,7 @@ fn show_add_provider_window(app: &AppHandle, requested: bool) -> Result<(), Stri
         .always_on_top(false)
         .skip_taskbar(true)
         .minimizable(false)
-        .resizable(false)
+        .resizable(true)
         .focused(false)
         .visible(false);
     let builder = if let Some(parent) = settings_parent.as_ref() {
@@ -1718,7 +1758,15 @@ fn reveal_add_provider_window(app: &AppHandle, window: &WebviewWindow) -> Result
     } else {
         window.center().map_err(|error| error.to_string())?;
     }
-    fit_settings_window(window, 640.0, 600.0)?;
+    fit_resizable_window(
+        window,
+        ADD_PROVIDER_WINDOW_WIDTH,
+        ADD_PROVIDER_WINDOW_HEIGHT,
+        ADD_PROVIDER_WINDOW_MIN_WIDTH,
+        ADD_PROVIDER_WINDOW_MIN_HEIGHT,
+        true,
+    )?;
+    window.set_resizable(true).map_err(|error| error.to_string())?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())
 }
@@ -1969,9 +2017,59 @@ fn is_tray_primary_activation(button: MouseButton, button_state: MouseButtonStat
     button == MouseButton::Left && button_state == MouseButtonState::Down
 }
 
+#[cfg(target_os = "windows")]
+fn windows_taskbar_uses_light_theme() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+
+    let subkey = wide_null("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let value_name = wide_null("SystemUsesLightTheme");
+    let mut value: u32 = 0;
+    let mut value_size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            windows::core::PCWSTR(subkey.as_ptr()),
+            windows::core::PCWSTR(value_name.as_ptr()),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(std::ptr::from_mut(&mut value).cast()),
+            Some(&mut value_size),
+        )
+    };
+    status.is_ok() && value != 0
+}
+
+#[cfg(not(target_os = "windows"))]
+fn windows_taskbar_uses_light_theme() -> bool {
+    false
+}
+
+fn tray_icon_image_for_taskbar(light_taskbar: bool) -> Result<TauriImage<'static>, String> {
+    let bytes: &[u8] = if light_taskbar {
+        include_bytes!("../icons/tray-icon-light.png")
+    } else {
+        include_bytes!("../icons/tray-icon-dark.png")
+    };
+    TauriImage::from_bytes(bytes)
+        .map_err(|error| format!("Could not load the tray icon asset: {error}"))
+}
+
+fn sync_tray_icon_theme(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id("duuink-tray") else {
+        return;
+    };
+    match tray_icon_image_for_taskbar(windows_taskbar_uses_light_theme()) {
+        Ok(icon) => {
+            if let Err(error) = tray.set_icon(Some(icon)) {
+                eprintln!("Could not refresh tray icon for system theme: {error}");
+            }
+        }
+        Err(error) => eprintln!("{error}"),
+    }
+}
+
 fn initialize_tray_icon(app: &tauri::App) -> Result<(), String> {
-    let icon = TauriImage::from_bytes(include_bytes!("../icons/tray-icon.png"))
-        .map_err(|error| format!("Could not load the tray icon asset: {error}"))?;
+    let icon = tray_icon_image_for_taskbar(windows_taskbar_uses_light_theme())?;
     let menu = build_tray_menu(app.handle())?;
 
     TrayIconBuilder::with_id("duuink-tray")
@@ -2154,10 +2252,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            system_fonts::get_system_fonts,
             shortcuts::get_shortcut_error,
             shortcuts::set_shortcut_recording,
-            system_fonts::resolve_system_font,
             autostart::get_autostart,
             autostart::set_autostart,
             translate_text,
@@ -2187,6 +2283,8 @@ pub fn run() {
             hide_window,
             translation_window_ready,
             minimize_window,
+            toggle_maximize_window,
+            is_window_maximized,
             set_window_appearance,
             open_settings_window,
             settings_window_ready,

@@ -383,7 +383,7 @@ fn clicked_float_at_event(float_window: HWND, point: POINT) -> bool {
 fn point_inside_round_rect(point: POINT, rectangle: RECT) -> bool {
     let width = (rectangle.right - rectangle.left) as i64;
     let height = (rectangle.bottom - rectangle.top) as i64;
-    let radius = crate::FLOAT_CORNER_RADIUS as i64;
+    let radius = (crate::FLOAT_CORNER_RADIUS as i64).min(width / 2).min(height / 2);
     if width <= 0 || height <= 0 {
         return false;
     }

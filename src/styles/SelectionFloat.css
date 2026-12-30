@@ -1,21 +1,157 @@
 html[data-window="selection-float"], html[data-window="selection-float"] body,
 html[data-window="selection-float"] #root { margin: 0; background: transparent; overflow: hidden; }
-.selection-float-button { position: absolute; top: 2px; left: 2px; width: 28px; height: 28px; margin: 0; padding: 0; appearance: none; border: 0; border-radius: 10px; outline: 0; opacity: 0; pointer-events: none; background: transparent; transform: none; transform-origin: center; transition: filter .15s ease, transform .15s ease; }
-.selection-float-button.is-visible { opacity: 1; pointer-events: auto; }
-.selection-float-pop { width: 28px; height: 28px; display: grid; place-items: center; transform-origin: 50% 68%; will-change: opacity, transform; }
-.selection-float-button.is-visible .selection-float-pop { animation: selection-float-jelly-in .3s cubic-bezier(.22, .8, .26, 1) both; }
-.selection-float-icon { display: block; width: 28px; height: 28px; margin: auto; object-fit: contain; }
-.selection-float-button:hover:not(:disabled) { filter: brightness(1.08); transform: scale(1.05); }
-.selection-float-button::after { position: absolute; inset: 1px; border: 2px solid #456aa5; border-radius: 9px; opacity: 0; pointer-events: none; content: ""; transition: opacity .15s ease; }
+
+.selection-float-button {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  border: 0;
+  border-radius: 50%;
+  outline: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: transparent;
+  cursor: pointer;
+  transform: none;
+  transform-origin: center;
+  transition: transform .16s cubic-bezier(.22, .8, .26, 1), opacity .16s ease;
+}
+
+.selection-float-button.is-visible {
+  opacity: .95;
+  pointer-events: auto;
+}
+
+.selection-float-pop {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  transform-origin: 50% 68%;
+  will-change: opacity, transform;
+}
+
+.selection-float-button.is-visible .selection-float-pop {
+  animation: selection-float-jelly-in .28s cubic-bezier(.22, .8, .26, 1) both;
+}
+
+/* Warm Milk Ivory circular pearl: cozy, airy, glare-free */
+.selection-float-pearl {
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(180deg, rgba(255, 254, 253, 0.98) 0%, rgba(248, 247, 244, 0.96) 100%);
+  border: 1px solid rgba(48, 43, 36, 0.11);
+  box-shadow:
+    0 1.5px 4px rgba(48, 36, 24, 0.12),
+    0 0.5px 1px rgba(48, 36, 24, 0.06),
+    inset 0 1px 0 rgba(255, 253, 249, 0.95);
+  transition: background .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+
+.selection-float-icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.selection-float-wen {
+  stroke: #2b2520;
+  transition: stroke .16s ease;
+}
+
+.selection-float-a {
+  stroke: #7d7369;
+  transition: stroke .16s ease;
+}
+
+.selection-float-button:hover:not(:disabled) {
+  opacity: 1;
+  transform: scale(1.06);
+}
+
+.selection-float-button:hover:not(:disabled) .selection-float-pearl {
+  background: linear-gradient(180deg, #fffefd 0%, #faf9f6 100%);
+  border-color: rgba(48, 43, 36, 0.19);
+  box-shadow:
+    0 2.5px 6px rgba(48, 36, 24, 0.15),
+    0 0.5px 1px rgba(48, 36, 24, 0.08),
+    inset 0 1px 0 rgba(255, 253, 249, 1);
+}
+
+.selection-float-button:hover:not(:disabled) .selection-float-wen {
+  stroke: #1c1814;
+}
+
+.selection-float-button:hover:not(:disabled) .selection-float-a {
+  stroke: #5e554c;
+}
+
+.selection-float-button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Dark theme: calm low-glare warm espresso pearl */
+html[data-theme="dark"] .selection-float-pearl {
+  background: linear-gradient(180deg, rgba(48, 43, 38, 0.95) 0%, rgba(34, 30, 26, 0.95) 100%);
+  border-color: rgba(255, 244, 230, 0.15);
+  box-shadow:
+    0 1.5px 5px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(255, 244, 230, 0.10);
+}
+
+html[data-theme="dark"] .selection-float-wen {
+  stroke: #f3eee7;
+}
+
+html[data-theme="dark"] .selection-float-a {
+  stroke: #a69c90;
+}
+
+html[data-theme="dark"] .selection-float-button:hover:not(:disabled) .selection-float-pearl {
+  background: linear-gradient(180deg, rgba(58, 52, 46, 0.97) 0%, rgba(41, 36, 32, 0.97) 100%);
+  border-color: rgba(255, 244, 230, 0.24);
+}
+
+html[data-theme="dark"] .selection-float-button:hover:not(:disabled) .selection-float-wen {
+  stroke: #faf6f0;
+}
+
+html[data-theme="dark"] .selection-float-button:hover:not(:disabled) .selection-float-a {
+  stroke: #c4b9ac;
+}
+
+.selection-float-button::after {
+  position: absolute;
+  inset: 1px;
+  border: 1.5px solid rgba(168, 114, 72, 0.42);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  content: "";
+  transition: opacity .15s ease;
+}
+
+html[data-theme="dark"] .selection-float-button::after {
+  border-color: rgba(217, 135, 86, 0.45);
+}
+
 .selection-float-button:focus, .selection-float-button:focus-visible { outline: 0; }
 .selection-float-button:focus::after, .selection-float-button:focus-visible::after { opacity: 1; }
 .selection-float-button:disabled { cursor: wait; opacity: .68; }
 
 @keyframes selection-float-jelly-in {
-  0% { opacity: 0; transform: translateY(2px) scale3d(.74, .74, 1); }
-  44% { opacity: 1; transform: translateY(-.5px) scale3d(1.08, .93, 1); }
-  64% { opacity: 1; transform: translateY(0) scale3d(.97, 1.045, 1); }
-  82% { opacity: 1; transform: scale3d(1.018, .99, 1); }
+  0% { opacity: 0; transform: translateY(2px) scale3d(.76, .76, 1); }
+  46% { opacity: 1; transform: translateY(-.5px) scale3d(1.06, .95, 1); }
+  68% { opacity: 1; transform: translateY(0) scale3d(.98, 1.03, 1); }
+  85% { opacity: 1; transform: scale3d(1.01, .995, 1); }
   100% { opacity: 1; transform: scale3d(1, 1, 1); }
 }
 

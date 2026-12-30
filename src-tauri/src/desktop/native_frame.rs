@@ -8,9 +8,9 @@ fn is_standard_window(label: &str) -> bool {
 
 pub(crate) fn standard_window_background(dark: bool) -> Color {
     if dark {
-        Color(23, 27, 35, 255)
+        Color(23, 22, 21, 255)
     } else {
-        Color(255, 255, 255, 255)
+        Color(253, 252, 250, 255)
     }
 }
 
@@ -19,7 +19,118 @@ pub(crate) fn window_uses_dark_theme(window: &WebviewWindow) -> bool {
 }
 
 #[cfg(target_os = "windows")]
+const APP_ICON_RESOURCE_ID: u16 = 32512;
+
+#[cfg(target_os = "windows")]
+fn apply_windows_window_icons(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Foundation::{HINSTANCE, LPARAM, WPARAM},
+            System::LibraryLoader::GetModuleHandleW,
+            UI::{
+                HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
+                WindowsAndMessaging::{
+                    LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR,
+                    LR_SHARED, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, WM_SETICON,
+                },
+            },
+        },
+    };
+
+    let Ok(module) = (unsafe { GetModuleHandleW(PCWSTR::null()) }) else {
+        return;
+    };
+    let hinstance = Some(HINSTANCE(module.0));
+    let resource = PCWSTR(APP_ICON_RESOURCE_ID as usize as *const u16);
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+
+    // Load DPI-matched native icons directly from the embedded ICO resource.
+    // Tauri's runtime only sets ICON_SMALL via tao's CreateIcon path, leaving
+    // ICON_BIG unset and causing blurry upscaled taskbar icons on Windows 11.
+    let big_w = unsafe { GetSystemMetricsForDpi(SM_CXICON, dpi) }.max(32);
+    let big_h = unsafe { GetSystemMetricsForDpi(SM_CYICON, dpi) }.max(32);
+    if let Ok(handle) = unsafe {
+        LoadImageW(
+            hinstance,
+            resource,
+            IMAGE_ICON,
+            big_w,
+            big_h,
+            LR_DEFAULTCOLOR | LR_SHARED,
+        )
+    } {
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_BIG as usize)),
+                Some(LPARAM(handle.0 as isize)),
+            );
+        }
+    }
+
+    let small_w = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
+    let small_h = unsafe { GetSystemMetricsForDpi(SM_CYSMICON, dpi) }.max(16);
+    if let Ok(handle) = unsafe {
+        LoadImageW(
+            hinstance,
+            resource,
+            IMAGE_ICON,
+            small_w,
+            small_h,
+            LR_DEFAULTCOLOR | LR_SHARED,
+        )
+    } {
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_SMALL as usize)),
+                Some(LPARAM(handle.0 as isize)),
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
 const STANDARD_FRAME_SUBCLASS_ID: usize = 0x4149_5452;
+
+fn effective_work_bounds(
+    work: (i32, i32, i32, i32),
+    monitor: (i32, i32, i32, i32),
+) -> (i32, i32, i32, i32) {
+    let (wl, wt, wr, mut wb) = work;
+    let (ml, mt, mr, mb) = monitor;
+    // When the taskbar is set to auto-hide, rcWork equals rcMonitor.
+    // Leaving a 1px edge keeps the auto-hide taskbar trigger reachable.
+    if wl == ml && wt == mt && wr == mr && wb == mb && wb > wt + 1 {
+        wb -= 1;
+    }
+    (wl, wt, wr, wb)
+}
+
+fn maximized_minmax_bounds(
+    work: (i32, i32, i32, i32),
+    monitor: (i32, i32, i32, i32),
+) -> ((i32, i32), (i32, i32)) {
+    let (wl, wt, wr, wb) = effective_work_bounds(work, monitor);
+    let (ml, mt, _, _) = monitor;
+    ((wl - ml, wt - mt), ((wr - wl).max(1), (wb - wt).max(1)))
+}
+
+fn clamp_maximized_client_rect(
+    rect: (i32, i32, i32, i32),
+    work: (i32, i32, i32, i32),
+) -> (i32, i32, i32, i32) {
+    let (rl, rt, rr, rb) = rect;
+    let (wl, wt, wr, wb) = work;
+    let left = rl.max(wl);
+    let top = rt.max(wt);
+    let right = rr.min(wr).max(left);
+    let bottom = rb.min(wb).max(top);
+    (left, top, right, bottom)
+}
 
 #[cfg(target_os = "windows")]
 unsafe extern "system" fn standard_frame_subclass_proc(
@@ -32,18 +143,96 @@ unsafe extern "system" fn standard_frame_subclass_proc(
 ) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::{
         Foundation::LRESULT,
+        Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
         UI::{
             Shell::{DefSubclassProc, RemoveWindowSubclass},
-            WindowsAndMessaging::{WM_NCCALCSIZE, WM_NCDESTROY},
+            WindowsAndMessaging::{
+                IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, WM_DPICHANGED, WM_GETMINMAXINFO,
+                WM_NCCALCSIZE, WM_NCDESTROY,
+            },
         },
     };
+
+    if message == WM_GETMINMAXINFO {
+        let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+        if lparam.0 != 0 {
+            let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+                let ((max_x, max_y), (max_w, max_h)) = maximized_minmax_bounds(
+                    (
+                        info.rcWork.left,
+                        info.rcWork.top,
+                        info.rcWork.right,
+                        info.rcWork.bottom,
+                    ),
+                    (
+                        info.rcMonitor.left,
+                        info.rcMonitor.top,
+                        info.rcMonitor.right,
+                        info.rcMonitor.bottom,
+                    ),
+                );
+                let mmi = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+                mmi.ptMaxPosition.x = max_x;
+                mmi.ptMaxPosition.y = max_y;
+                mmi.ptMaxSize.x = max_w;
+                mmi.ptMaxSize.y = max_h;
+                mmi.ptMaxTrackSize.x = mmi.ptMaxTrackSize.x.max(max_w);
+                mmi.ptMaxTrackSize.y = mmi.ptMaxTrackSize.y.max(max_h);
+            }
+        }
+        return result;
+    }
 
     // Tao reserves the full resize-frame thickness on every side when an
     // undecorated window has a shadow. That non-client inset is the light band
     // visible around a dark WebView. The DWM frame is extended separately below,
     // so the client can occupy the complete window without losing its shadow.
+    // When maximized, clamp the proposed client rect to the monitor work area so
+    // any invisible resize-frame overhang never clips the topbar or edges.
     if message == WM_NCCALCSIZE && wparam.0 != 0 {
+        if lparam.0 != 0 && unsafe { IsZoomed(hwnd) }.as_bool() {
+            let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+                let work = effective_work_bounds(
+                    (
+                        info.rcWork.left,
+                        info.rcWork.top,
+                        info.rcWork.right,
+                        info.rcWork.bottom,
+                    ),
+                    (
+                        info.rcMonitor.left,
+                        info.rcMonitor.top,
+                        info.rcMonitor.right,
+                        info.rcMonitor.bottom,
+                    ),
+                );
+                let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+                let rect = &mut params.rgrc[0];
+                let (left, top, right, bottom) = clamp_maximized_client_rect(
+                    (rect.left, rect.top, rect.right, rect.bottom),
+                    work,
+                );
+                rect.left = left;
+                rect.top = top;
+                rect.right = right;
+                rect.bottom = bottom;
+            }
+        }
         return LRESULT(0);
+    }
+
+    if message == WM_DPICHANGED {
+        apply_windows_window_icons(hwnd);
     }
 
     if message == WM_NCDESTROY {
@@ -60,9 +249,8 @@ fn apply_windows_custom_frame(window: &WebviewWindow, dark: bool) -> Result<(), 
     use windows::Win32::{
         Graphics::Dwm::{
             DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
-            DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-            DWMWA_TRANSITIONS_FORCEDISABLED,
-            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+            DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_TRANSITIONS_FORCEDISABLED,
+            DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
         },
         UI::{
             Controls::MARGINS,
@@ -75,6 +263,7 @@ fn apply_windows_custom_frame(window: &WebviewWindow, dark: bool) -> Result<(), 
     };
 
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    apply_windows_window_icons(hwnd);
     if window.label() == "add-provider" {
         // This reused window reloads immediately after hiding. Do not let DWM
         // animate its old surface while the WebView is being reset.
@@ -165,6 +354,75 @@ fn apply_windows_custom_frame(window: &WebviewWindow, dark: bool) -> Result<(), 
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn update_windows_appearance_attributes(window: &WebviewWindow, dark: bool) -> Result<(), String> {
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    };
+
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let immersive_dark = i32::from(dark);
+    let background = standard_window_background(dark);
+    let caption_color = u32::from(background.0)
+        | (u32::from(background.1) << 8)
+        | (u32::from(background.2) << 16);
+
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            std::ptr::from_ref(&caption_color).cast(),
+            std::mem::size_of_val(&caption_color) as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            std::ptr::from_ref(&immersive_dark).cast(),
+            std::mem::size_of_val(&immersive_dark) as u32,
+        );
+    }
+
+    Ok(())
+}
+
+pub(crate) fn update_standard_window_appearance(
+    window: &WebviewWindow,
+    dark: bool,
+    follow_system: bool,
+) -> Result<(), String> {
+    if !is_standard_window(window.label()) {
+        return Err(format!(
+            "window {} is not a standard application window",
+            window.label()
+        ));
+    }
+
+    window
+        .set_background_color(Some(standard_window_background(dark)))
+        .map_err(|error| error.to_string())?;
+    window
+        .set_theme(if follow_system {
+            None
+        } else {
+            Some(if dark { Theme::Dark } else { Theme::Light })
+        })
+        .map_err(|error| error.to_string())?;
+
+    #[cfg(target_os = "windows")]
+    {
+        let native_window = window.clone();
+        window
+            .run_on_main_thread(move || {
+                if let Err(error) = update_windows_appearance_attributes(&native_window, dark) {
+                    eprintln!("Could not update the custom Windows appearance: {error}");
+                }
+            })
+            .map_err(|error| error.to_string())?;
+    }
+
+    Ok(())
+}
+
 pub(crate) fn configure_standard_window_frame(
     window: &WebviewWindow,
     dark: bool,
@@ -234,7 +492,33 @@ mod tests {
 
     #[test]
     fn standard_window_background_matches_the_css_canvas() {
-        assert_eq!(standard_window_background(true), Color(23, 27, 35, 255));
-        assert_eq!(standard_window_background(false), Color(255, 255, 255, 255));
+        assert_eq!(standard_window_background(true), Color(23, 22, 21, 255));
+        assert_eq!(standard_window_background(false), Color(253, 252, 250, 255));
+    }
+
+    #[test]
+    fn maximized_bounds_respect_work_area_and_auto_hide_taskbar() {
+        assert_eq!(
+            maximized_minmax_bounds((0, 0, 1920, 1040), (0, 0, 1920, 1080)),
+            ((0, 0), (1920, 1040))
+        );
+        // Secondary monitor with negative X origin and top taskbar.
+        assert_eq!(
+            maximized_minmax_bounds((-1920, 40, 0, 1080), (-1920, 0, 0, 1080)),
+            ((0, 40), (1920, 1040))
+        );
+        // Auto-hide taskbar leaves a 1px edge so the taskbar remains triggerable.
+        assert_eq!(
+            maximized_minmax_bounds((0, 0, 1920, 1080), (0, 0, 1920, 1080)),
+            ((0, 0), (1920, 1079))
+        );
+    }
+
+    #[test]
+    fn maximized_client_rect_clamps_resize_frame_overhang() {
+        assert_eq!(
+            clamp_maximized_client_rect((-8, -8, 1928, 1048), (0, 0, 1920, 1040)),
+            (0, 0, 1920, 1040)
+        );
     }
 }

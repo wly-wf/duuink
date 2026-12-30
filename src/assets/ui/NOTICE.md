@@ -1,8 +1,7 @@
 # UI icon sources
 
-The Languages icon embedded in MainWindow.tsx is from Lucide Icons.
-Source: https://github.com/lucide-icons/lucide/blob/main/icons/languages.svg
-Only its display size and stroke width are customized. No icon package is loaded at runtime.
+UI icons are provided by Lucide Icons (`lucide-react`).
+Source: https://github.com/lucide-icons/lucide
 
 ISC License
 
@@ -19,3 +18,11 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+The GitHub mark icon in `sharedUI.tsx` is from Simple Icons (CC0-1.0).
+
+# Bundled font
+
+Source Sans 3 (Latin variable subset) is designed by Paul D. Hunt for Adobe (via Fontsource).
+Source: https://github.com/adobe-fonts/source-sans
+License: SIL Open Font License 1.1 (OFL-1.1).

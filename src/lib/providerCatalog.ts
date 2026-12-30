@@ -1,6 +1,5 @@
 import { version } from "../../package.json";
 import { isCustomProvider, type SettingsProviderId, type ProviderId } from "./providerTypes";
-import { type AccentColor } from "../hooks/useUserPreferences";
 import bailianIcon from "../assets/providers/bailian.svg";
 import deepseekIcon from "../assets/providers/deepseek.svg";
 import moonshotIcon from "../assets/providers/moonshot.svg";
@@ -175,13 +174,6 @@ export function translationResultKey(result: Pick<ProviderTranslationResult, "pr
 }
 
 export const DEFAULT_PROVIDER_ID: ProviderId = "deepseek";
-export const ACCENT_COLOR_OPTIONS: { value: AccentColor; label: string }[] = [
-  { value: "blue", label: "蓝色" },
-  { value: "purple", label: "紫色" },
-  { value: "green", label: "绿色" },
-  { value: "orange", label: "橙色" },
-  { value: "rose", label: "玫红" },
-];
 
 export function orderedProviderIds(order: readonly string[], availableIds: readonly ProviderId[]) {
   const available = new Set<string>(availableIds);

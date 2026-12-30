@@ -1,7 +1,8 @@
 import React, { useEffect } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import "./styles/App.css";
-import "./styles/dark-theme.css";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { WindowResizeHandles } from "@/components/WindowResizeHandles";
+import "./styles/globals.css";
 
 const MainWindow = React.lazy(() => import("./windows/MainWindow").then(({ MainWindow }) => ({ default: MainWindow })));
 const SettingsWindow = React.lazy(() => import("./windows/SettingsWindow").then(({ SettingsWindow }) => ({ default: SettingsWindow })));
@@ -22,7 +23,16 @@ export function WindowApp() {
   } catch {
     label = new URLSearchParams(window.location.search).get("window") ?? "main";
   }
-  if (label === "settings") return <SettingsWindow />;
-  if (label === "add-provider") return <AddProviderWindow />;
-  return <MainWindow />;
+
+  let content: React.ReactNode;
+  if (label === "settings") content = <SettingsWindow />;
+  else if (label === "add-provider") content = <AddProviderWindow />;
+  else content = <MainWindow />;
+
+  return (
+    <TooltipProvider delayDuration={350}>
+      {content}
+      <WindowResizeHandles />
+    </TooltipProvider>
+  );
 }

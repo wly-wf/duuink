@@ -1,16 +1,24 @@
+import { AlertCircle, Minus, Pencil, Plug } from "lucide-react";
 import { AboutSettingsPage } from "../components/settings/AboutSettingsPage";
 import { PreferencesSettingsPage } from "../components/settings/PreferencesSettingsPage";
 import { ProxySettingsPage } from "../components/settings/ProxySettingsPage";
 import { ShortcutSettings } from "../components/ShortcutSettings";
+import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { ActionTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { isCustomProvider, type SettingsProviderId, type ProviderId, type GenericProviderId } from "../lib/providerTypes";
 import { isTauriDesktop, nativeInvoke, useUserPreferences } from "../hooks/useUserPreferences";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ProviderWrites } from "../lib/providerWrites";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
-import appIcon from "../../src-tauri/icons/tray-icon.svg";
 import { type SettingsPage, type SettingsProvider, type ProviderDraft, type ProviderConfigResponse, type ConnectionState, settingsProvider, SETTINGS_PROVIDERS, ALL_SETTINGS_PROVIDERS, createProviderDrafts, uniqueModels, withCustomProviderIdentity, modelsFromConfig, draftFromConfig, modelChoiceKey, orderProviders } from "../lib/providerCatalog";
-import { ProviderIcon, InlineSelect, preferenceNoticeMessage, Icon, SearchIcon, ModelAddIcon, ModelRefreshIcon, DeleteIcon, AvailableModelsDialog, SettingsNavIcon, ApiKeyInput, useDialogLifecycle } from "../components/sharedUI";
+import { BrandMark, ProviderIcon, InlineSelect, preferenceNoticeMessage, Icon, SearchIcon, ModelAddIcon, ModelRefreshIcon, DeleteIcon, AvailableModelsDialog, SettingsNavIcon, ApiKeyInput, useDialogLifecycle } from "../components/sharedUI";
 import { useWindowDrag } from "../hooks/useWindowDrag";
 
 const SETTINGS_NAV_ITEMS: { page: Exclude<SettingsPage, "generic">; label: string }[] = [
@@ -23,9 +31,46 @@ const SETTINGS_NAV_ITEMS: { page: Exclude<SettingsPage, "generic">; label: strin
 
 export function SettingsWindow() {
   const { beginWindowDrag } = useWindowDrag();
+  const [isMaximized, setIsMaximized] = useState(false);
   useEffect(() => {
     if (isTauriDesktop()) void nativeInvoke("settings_window_ready").catch((error) => console.error("Settings window ready failed:", error));
   }, []);
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void nativeInvoke<boolean>("is_window_maximized")
+      .then((maximized) => {
+        if (!disposed) setIsMaximized(Boolean(maximized));
+      })
+      .catch(() => undefined);
+    void listen<boolean>("window-maximized-changed", (event) => {
+      if (!disposed) setIsMaximized(Boolean(event.payload));
+    })
+      .then((stopListening) => {
+        if (disposed) stopListening();
+        else unlisten = stopListening;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+  useEffect(() => {
+    if (isMaximized) document.documentElement.dataset.windowMaximized = "true";
+    else delete document.documentElement.dataset.windowMaximized;
+    return () => {
+      delete document.documentElement.dataset.windowMaximized;
+    };
+  }, [isMaximized]);
+  function toggleMaximize() {
+    void nativeInvoke<boolean>("toggle_maximize_window")
+      .then((maximized) => {
+        if (typeof maximized === "boolean") setIsMaximized(maximized);
+      })
+      .catch(() => undefined);
+  }
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("preferences");
   const settingsMainRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -41,11 +86,10 @@ export function SettingsWindow() {
     selectionShortcut,
     screenshotShortcut,
     quickTranslateShortcut,
-    sourceFont, translationFont, setSourceFont, setTranslationFont, fontError,
-    themeMode, accentColor, sourceFontSize, translationFontSize, proxyMode, proxyType, proxyHost, proxyPort,
+    themeMode, sourceFontSize, translationFontSize, proxyMode, proxyType, proxyHost, proxyPort,
     proxyUsername, proxyPassword, proxyBypass, proxyTestUrl, providerOrder,
     setQuickTranslateProvider, setQuickTranslateModel,
-    setThemeMode, setAccentColor, setSourceFontSize, setTranslationFontSize, setProxyMode, setProxyType, setProxyHost,
+    setThemeMode, setSourceFontSize, setTranslationFontSize, setProxyMode, setProxyType, setProxyHost,
     setProxyPort, setProxyUsername, setProxyPassword, setProxyBypass, setProxyTestUrl, setProviderOrder,
     flushPreferenceUpdates,
     preferencesError,
@@ -743,52 +787,257 @@ export function SettingsWindow() {
     if (!provider) return null;
     const models = uniqueModels(providerDrafts[provider.id]?.models ?? []);
 
-    return <>
-      <button type="button" className="model-dialog-backdrop" aria-label="关闭测试模型窗口" onClick={closeTestModelDialog} />
-      <div className="model-dialog-card test-model-dialog-card" role="dialog" aria-modal="true" aria-labelledby="test-model-dialog-title">
-        <header className="model-dialog-header">
-          <div className="model-dialog-heading"><h2 id="test-model-dialog-title">请选择要检测的模型</h2></div>
-          <button ref={testModelDialogCloseRef} type="button" className="model-dialog-close" onClick={closeTestModelDialog} aria-label="关闭测试模型窗口" title="关闭"><Icon name="close" /></button>
-        </header>
-        <div className="test-model-dialog-content"><div className="test-model-select-field"><span>选择模型</span><InlineSelect value={testModelDialogSelection} options={models} onChange={setTestModelDialogSelection} ariaLabel="选择测试模型" /></div></div>
-        <footer className="model-dialog-footer"><button type="button" className="test-model-dialog-cancel" onClick={closeTestModelDialog}>取消</button><button type="button" onClick={() => { const model = testModelDialogSelection; setTestModels((current) => ({ ...current, [provider.id]: model })); closeTestModelDialog(); void testConnection(model); }}>测试连接</button></footer>
-      </div>
-    </>;
+    return (
+      <Dialog open modal={false} onOpenChange={(nextOpen) => { if (!nextOpen) closeTestModelDialog(); }}>
+        <DialogContent
+          className="model-dialog-card test-model-dialog-card max-w-[400px] overflow-visible"
+          aria-labelledby="test-model-dialog-title"
+          backdropLabel="关闭测试模型窗口"
+          onBackdropClick={closeTestModelDialog}
+        >
+          <DialogHeader>
+            <div className="model-dialog-heading">
+              <DialogTitle asChild>
+                <h2 id="test-model-dialog-title">请选择要检测的模型</h2>
+              </DialogTitle>
+            </div>
+            <Button
+              ref={testModelDialogCloseRef}
+              variant="ghost"
+              size="icon"
+              className="model-dialog-close"
+              onClick={closeTestModelDialog}
+              aria-label="关闭测试模型窗口"
+              title="关闭"
+            >
+              <Icon name="close" />
+            </Button>
+          </DialogHeader>
+          <div className="test-model-dialog-content p-5">
+            <div className="test-model-select-field grid gap-1.5">
+              <span className="text-xs font-medium text-foreground">选择模型</span>
+              <InlineSelect
+                portal={false}
+                value={testModelDialogSelection}
+                options={models}
+                onChange={setTestModelDialogSelection}
+                ariaLabel="选择测试模型"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="secondary" size="sm" className="test-model-dialog-cancel" onClick={closeTestModelDialog}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                const model = testModelDialogSelection;
+                setTestModels((current) => ({ ...current, [provider.id]: model }));
+                closeTestModelDialog();
+                void testConnection(model);
+              }}
+            >
+              测试连接
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
   }
 
   function renderProviderDetails() {
     const isEnabledForTranslation = enabledProviderIds.includes(selectedSettingsProvider.id);
     const isFetchingModels = fetchingProviderId === selectedSettingsProvider.id;
     const showModelEditor = selectedDraft.models.length > 0;
-    return <div className="provider-detail-page">
-      <h1 className="sr-only">{settingsPage === "generic" ? "通用接口配置" : "厂商接口配置"}</h1>
-      <div className="provider-detail-intro">
-        <div><h2>{selectedSettingsProvider.vendor}</h2></div>
-        <label className="settings-switch" title={isEnabledForTranslation ? "从翻译中移除" : "加入翻译"}><input autoComplete="off" type="checkbox" checked={isEnabledForTranslation} onChange={(event) => void setSelectedProviderEnabled(event.target.checked)} aria-label="启用此翻译模型" /><span aria-hidden="true" /></label>
-      </div>
-      <section className="settings-form-card provider-config-card">
-        <div className="settings-field-group">
-          <div className="settings-label-row"><label className="field-label" htmlFor="provider-api-key">API Key</label><button ref={testModelButtonRef} className="inline-test" type="button" onClick={() => void testConnection()} disabled={connectionState.status === "testing"}><span aria-hidden="true">♡</span>{connectionState.status === "testing" ? "测试中" : "测试连接"}</button></div>
-          <ApiKeyInput key={selectedSettingsProvider.id} id="provider-api-key" value={selectedDraft.apiKey} onChange={(value) => updateSelectedDraft("apiKey", value)} placeholder={selectedDraft.saved ? "已保存，留空以保留当前 Key" : ""} />
-          {connectionState.providerId === selectedSettingsProvider.id && connectionState.status !== "idle" && <span className={`connection-inline-result connection-field-result ${connectionState.status}`} role="status" title={connectionState.message}>{connectionState.message}</span>}
-        </div>
-        <div className="settings-field-group"><label className="field-label" htmlFor="provider-base-url">API 地址</label><input autoComplete="off" id="provider-base-url" value={selectedDraft.baseUrl} onChange={(event) => updateSelectedDraft("baseUrl", event.target.value)} spellCheck={false} placeholder="填写服务地址或完整的 /chat/completions 地址" /></div>
-        <div className="model-section provider-model-section">
-          <div className="model-section-header">
-            <div className="model-section-title"><h3>模型</h3><span>{selectedDraft.models.filter((model) => model.trim()).length}</span></div>
-            <div className="model-toolbar">
-              <button type="button" aria-label="添加模型" title="添加模型" aria-expanded={Boolean(addingModel)} onClick={(event) => addManualModel(event.currentTarget)}><ModelAddIcon /></button>
-              {modelFetchMessage.providerId === selectedSettingsProvider.id && modelFetchMessage.message && <span className="model-fetch-message" role="status" title={modelFetchMessage.message}><span className="model-fetch-message-icon" aria-hidden="true">!</span><span>{modelFetchMessage.message}</span></span>}
-              <button ref={modelFetchButtonRef} className="fetch-models" type="button" onClick={() => void fetchProviderModels()} disabled={isFetchingModels} aria-busy={isFetchingModels}><ModelRefreshIcon /><span>获取</span></button>
+    const configuredModelCount = selectedDraft.models.filter((model) => model.trim()).length;
+
+    return (
+      <div className="provider-detail-page @container h-full min-w-0 flex-1 overflow-y-auto bg-canvas px-5 py-6 @md:px-7 @md:py-7 @2xl:px-10 @2xl:py-8">
+        <div className="mx-auto w-full max-w-[960px] space-y-6">
+          <h1 className="sr-only">{settingsPage === "generic" ? "通用接口配置" : "厂商接口配置"}</h1>
+          <div className="provider-detail-intro flex items-center justify-between gap-3 px-0.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <ProviderIcon provider={selectedSettingsProvider} />
+              <h2 className="truncate text-[16px] font-semibold tracking-tight text-foreground">
+                {selectedSettingsProvider.vendor}
+              </h2>
             </div>
+            <Switch
+              title={isEnabledForTranslation ? "从翻译中移除" : "加入翻译"}
+              checked={isEnabledForTranslation}
+              onCheckedChange={(checked) => void setSelectedProviderEnabled(checked)}
+              aria-label="启用此翻译模型"
+            />
           </div>
-          {showModelEditor && <div className="model-group">
-            <div className="model-group-heading"><strong>{selectedSettingsProvider.vendor}</strong></div>
-            {selectedDraft.models.map((model, index) => <div className="model-row" key={index}><ProviderIcon provider={selectedSettingsProvider} /><span className="model-name">{model}</span><button type="button" className="model-edit-button" onClick={(event) => { editModelButtonRef.current = event.currentTarget; setEditingModel({ providerId: selectedSettingsProvider.id, index, value: model }); }} aria-label={`编辑模型 ${model}`} title="编辑模型"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.2-1 10.6-10.6a2 2 0 0 0-2.8-2.8L5.4 16.2 4 20Z" /><path d="m14.5 7.5 2.8 2.8" /></svg></button><button type="button" className="model-remove-button" onClick={() => removeSelectedModel(index)} aria-label={`移除模型 ${model}`} title="移除模型">−</button></div>)}
-          </div>}
+
+          <Card className="settings-form-card provider-config-card space-y-4 p-4 @md:p-5">
+            <div className="settings-field-group grid min-w-0 gap-1.5">
+              <div className="settings-label-row flex flex-wrap items-center justify-between gap-2">
+                <label className="field-label text-xs font-medium text-muted-foreground" htmlFor="provider-api-key">
+                  API Key
+                </label>
+                <Button
+                  ref={testModelButtonRef}
+                  variant="outline"
+                  size="sm"
+                  className="inline-test h-7 gap-1.5 px-2.5 text-xs font-normal"
+                  onClick={() => void testConnection()}
+                  disabled={connectionState.status === "testing"}
+                >
+                  <Plug className="size-3.5 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+                  {connectionState.status === "testing" ? "测试中" : "测试连接"}
+                </Button>
+              </div>
+              <ApiKeyInput
+                key={selectedSettingsProvider.id}
+                id="provider-api-key"
+                value={selectedDraft.apiKey}
+                onChange={(value) => updateSelectedDraft("apiKey", value)}
+                placeholder={selectedDraft.saved ? "已保存，留空以保留当前 Key" : ""}
+              />
+              {connectionState.providerId === selectedSettingsProvider.id && connectionState.status !== "idle" && (
+                <span
+                  className={cn(
+                    "connection-inline-result connection-field-result mt-0.5 inline-flex max-w-full w-fit items-center gap-1.5 truncate rounded-lg px-2.5 py-1 text-xs tabular-nums",
+                    connectionState.status,
+                    connectionState.status === "success" &&
+                      "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                    connectionState.status === "error" && "bg-destructive/10 text-destructive",
+                    connectionState.status === "testing" && "bg-muted text-muted-foreground",
+                  )}
+                  role="status"
+                  title={connectionState.message}
+                >
+                  {connectionState.message}
+                </span>
+              )}
+            </div>
+
+            <div className="settings-field-group grid min-w-0 gap-1.5">
+              <label className="field-label text-xs font-medium text-muted-foreground" htmlFor="provider-base-url">
+                API 地址
+              </label>
+              <Input
+                autoComplete="off"
+                id="provider-base-url"
+                value={selectedDraft.baseUrl}
+                onChange={(event) => updateSelectedDraft("baseUrl", event.target.value)}
+                spellCheck={false}
+                placeholder="填写服务地址或完整的 /chat/completions 地址"
+              />
+            </div>
+          </Card>
+
+          <section className="model-section provider-model-section space-y-2.5">
+            <div className="model-section-header flex flex-wrap items-center justify-between gap-2 px-0.5">
+              <div className="model-section-title flex items-center gap-2">
+                <h3 className="text-xs font-medium tracking-[0.01em] text-muted-foreground">模型</h3>
+                <Badge variant="secondary" className="tabular-nums">
+                  {configuredModelCount}
+                </Badge>
+              </div>
+              <div className="model-toolbar flex flex-wrap items-center gap-1.5">
+                <ActionTooltip label="添加模型">
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    aria-label="添加模型"
+                    aria-expanded={Boolean(addingModel)}
+                    onClick={(event) => addManualModel(event.currentTarget)}
+                  >
+                    <ModelAddIcon />
+                  </Button>
+                </ActionTooltip>
+                {modelFetchMessage.providerId === selectedSettingsProvider.id && modelFetchMessage.message && (
+                  <span
+                    className="model-fetch-message inline-flex max-w-[180px] items-center gap-1 truncate rounded-full bg-destructive/10 px-2.5 py-0.5 text-[11px] font-medium text-destructive ring-1 ring-inset ring-destructive/20"
+                    role="status"
+                    title={modelFetchMessage.message}
+                  >
+                    <AlertCircle className="model-fetch-message-icon size-3 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                    <span className="truncate">{modelFetchMessage.message}</span>
+                  </span>
+                )}
+                <Button
+                  ref={modelFetchButtonRef}
+                  variant="outline"
+                  size="sm"
+                  className="fetch-models h-7 gap-1.5 px-2.5 text-xs font-normal"
+                  onClick={() => void fetchProviderModels()}
+                  disabled={isFetchingModels}
+                  aria-busy={isFetchingModels}
+                >
+                  <span className={cn(isFetchingModels && "animate-spin")}>
+                    <ModelRefreshIcon />
+                  </span>
+                  <span>获取</span>
+                </Button>
+              </div>
+            </div>
+
+            {showModelEditor ? (
+              <div className="model-group overflow-hidden rounded-xl border border-border bg-card shadow-[var(--shadow-card)]">
+                <div className="model-group-heading border-b border-border bg-surface-subtle/80 px-4 py-2">
+                  <strong className="text-[11px] font-medium text-muted-foreground">
+                    {selectedSettingsProvider.vendor}
+                  </strong>
+                </div>
+                <div
+                  className={cn(
+                    selectedDraft.models.length >= 4
+                      ? "-mb-px grid grid-cols-1 @3xl:grid-cols-2"
+                      : "divide-y divide-border",
+                  )}
+                >
+                  {selectedDraft.models.map((model, index) => (
+                    <div
+                      className={cn(
+                        "model-row flex min-w-0 items-center gap-2.5 bg-card px-4 py-2.5 transition-colors hover:bg-accent/55",
+                        selectedDraft.models.length >= 4 && "border-b border-border @3xl:odd:border-r",
+                      )}
+                      key={index}
+                    >
+                      <ProviderIcon provider={selectedSettingsProvider} size="xs" />
+                      <span className="model-name min-w-0 flex-1 truncate text-[13px] font-normal text-foreground">
+                        {model}
+                      </span>
+                      <ActionTooltip label="编辑模型">
+                        <button
+                          type="button"
+                          className="model-edit-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          onClick={(event) => {
+                            editModelButtonRef.current = event.currentTarget;
+                            setEditingModel({ providerId: selectedSettingsProvider.id, index, value: model });
+                          }}
+                          aria-label={`编辑模型 ${model}`}
+                        >
+                          <Pencil className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                        </button>
+                      </ActionTooltip>
+                      <ActionTooltip label="移除模型">
+                        <button
+                          type="button"
+                          className="model-remove-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => removeSelectedModel(index)}
+                          aria-label={`移除模型 ${model}`}
+                        >
+                          <Minus className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
+                        </button>
+                      </ActionTooltip>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="rounded-xl border border-border bg-card/70 px-5 py-8 text-center text-xs text-muted-foreground shadow-[var(--shadow-card)]">
+                暂无已配置模型，点击右上角「+」手动添加或点击「获取」拉取模型列表。
+              </p>
+            )}
+          </section>
         </div>
-      </section>
-    </div>;
+      </div>
+    );
   }
 
   function renderPreferencesPage() {
@@ -806,13 +1055,6 @@ export function SettingsWindow() {
       setTranslationDirection={setTranslationDirection}
       themeMode={themeMode}
       setThemeMode={setThemeMode}
-      accentColor={accentColor}
-      setAccentColor={setAccentColor}
-      sourceFont={sourceFont}
-      translationFont={translationFont}
-      setSourceFont={setSourceFont}
-      setTranslationFont={setTranslationFont}
-      fontError={fontError}
       sourceFontSize={sourceFontSize}
       translationFontSize={translationFontSize}
       setSourceFontSize={setSourceFontSize}
@@ -853,111 +1095,287 @@ export function SettingsWindow() {
     const provider = providerCollection.find((item) => item.id === providerContextMenu.providerId);
     if (!provider) return null;
     const deleting = deletingProviderId === provider.id;
-    return <div ref={providerContextMenuRef} className="provider-context-menu" role="menu" aria-label={`${provider.vendor} 操作`} style={{ left: providerContextMenu.x, top: providerContextMenu.y }}>
-      <button ref={providerContextMenuActionRef} type="button" role="menuitem" className="provider-context-menu-delete" onClick={() => void deleteCustomProvider(provider.id as GenericProviderId)} disabled={deleting} aria-label={`删除供应商 ${provider.vendor}`}><DeleteIcon /><span>{deleting ? "删除中…" : "删除供应商"}</span></button>
-    </div>;
+    return (
+      <div
+        ref={providerContextMenuRef}
+        className="provider-context-menu fixed z-50 min-w-[148px] rounded-xl border border-border bg-popover p-1 shadow-[var(--shadow-float)] animate-in fade-in-0 zoom-in-95 duration-120"
+        role="menu"
+        aria-label={`${provider.vendor} 操作`}
+        style={{ left: providerContextMenu.x, top: providerContextMenu.y }}
+      >
+        <button
+          ref={providerContextMenuActionRef}
+          type="button"
+          role="menuitem"
+          className="provider-context-menu-delete flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-destructive transition-colors hover:bg-destructive/10 focus-visible:bg-destructive/10 focus-visible:outline-none disabled:opacity-50"
+          onClick={() => void deleteCustomProvider(provider.id as GenericProviderId)}
+          disabled={deleting}
+          aria-label={`删除供应商 ${provider.vendor}`}
+        >
+          <DeleteIcon />
+          <span>{deleting ? "删除中…" : "删除供应商"}</span>
+        </button>
+      </div>
+    );
   }
 
   function renderEditModelDialog() {
     const dialog = editingModel ?? addingModel;
     if (!dialog) return null;
     const title = editingModel ? "编辑模型名称" : "新增模型";
-    return <>
-      <button type="button" className="model-dialog-backdrop" aria-label={`关闭${title}窗口`} onClick={closeModelNameDialog} />
-      <form autoComplete="off" className="model-dialog-card edit-model-dialog-card" role="dialog" aria-modal="true" aria-labelledby="edit-model-dialog-title" onSubmit={(event) => { event.preventDefault(); saveModelName(); }}>
-        <header className="model-dialog-header"><div className="model-dialog-heading"><h2 id="edit-model-dialog-title">{title}</h2></div><button type="button" className="model-dialog-close" onClick={closeModelNameDialog} aria-label={`关闭${title}窗口`} title="关闭"><Icon name="close" /></button></header>
-        <div className="edit-model-dialog-content"><label htmlFor="edit-model-name">模型名称</label><input autoComplete="off" ref={editModelInputRef} id="edit-model-name" value={dialog.value} onChange={(event) => editingModel ? setEditingModel({ ...editingModel, value: event.target.value }) : setAddingModel({ ...addingModel!, value: event.target.value })} spellCheck={false} /></div>
-        <footer className="model-dialog-footer"><button type="button" className="test-model-dialog-cancel" onClick={closeModelNameDialog}>取消</button><button type="submit" disabled={!dialog.value.trim()}>保存</button></footer>
-      </form>
-    </>;
+    return (
+      <Dialog open modal={false} onOpenChange={(nextOpen) => { if (!nextOpen) closeModelNameDialog(); }}>
+        <DialogContent
+          className="model-dialog-card edit-model-dialog-card max-w-[400px]"
+          aria-labelledby="edit-model-dialog-title"
+          backdropLabel={`关闭${title}窗口`}
+          onBackdropClick={closeModelNameDialog}
+        >
+          <form
+            autoComplete="off"
+            onSubmit={(event) => {
+              event.preventDefault();
+              saveModelName();
+            }}
+          >
+            <DialogHeader>
+              <div className="model-dialog-heading">
+                <DialogTitle asChild>
+                  <h2 id="edit-model-dialog-title">{title}</h2>
+                </DialogTitle>
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="model-dialog-close"
+                onClick={closeModelNameDialog}
+                aria-label={`关闭${title}窗口`}
+                title="关闭"
+              >
+                <Icon name="close" />
+              </Button>
+            </DialogHeader>
+            <div className="edit-model-dialog-content grid gap-1.5 p-4">
+              <label htmlFor="edit-model-name" className="text-xs font-medium text-foreground">
+                模型名称
+              </label>
+              <Input
+                autoComplete="off"
+                ref={editModelInputRef}
+                id="edit-model-name"
+                value={dialog.value}
+                onChange={(event) =>
+                  editingModel
+                    ? setEditingModel({ ...editingModel, value: event.target.value })
+                    : setAddingModel({ ...addingModel!, value: event.target.value })
+                }
+                spellCheck={false}
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="test-model-dialog-cancel"
+                onClick={closeModelNameDialog}
+              >
+                取消
+              </Button>
+              <Button type="submit" size="sm" disabled={!dialog.value.trim()}>
+                保存
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    );
   }
 
   function renderProviderColumn() {
-    const draggedProvider = reorder.state.phase === "dragging" && reorder.state.activeId
-      ? providerCollection.find((provider) => provider.id === reorder.state.activeId) ?? null
-      : null;
-    const draggedProviderEnabled = draggedProvider
-      ? enabledProviderIds.includes(draggedProvider.id)
-      : false;
+    const draggedProvider =
+      reorder.state.phase === "dragging" && reorder.state.activeId
+        ? providerCollection.find((provider) => provider.id === reorder.state.activeId) ?? null
+        : null;
+    const draggedProviderEnabled = draggedProvider ? enabledProviderIds.includes(draggedProvider.id) : false;
     const dragOverlayStyle = reorder.state.dragOverlay
-      ? {
+      ? ({
           "--provider-overlay-x": `${reorder.state.dragOverlay.left}px`,
           "--provider-overlay-y": `${reorder.state.dragOverlay.top}px`,
           width: `${reorder.state.dragOverlay.width}px`,
           height: `${reorder.state.dragOverlay.height}px`,
-        } as CSSProperties
+        } as CSSProperties)
       : undefined;
-    return <aside className="settings-provider-column">
-      <div className="provider-search"><SearchIcon /><input autoComplete="off" aria-label="搜索供应商或分组" value={providerSearch} onChange={(event) => setProviderSearch(event.target.value)} placeholder="搜索供应商或分组" /></div>
-      <div className="provider-list-heading"><span>可用接口</span><strong>{filteredProviders.length}</strong></div>
-      <nav className={`provider-list-nav${reorder.state.phase === "dragging" ? " is-pointer-dragging" : ""}`} aria-label="供应商列表">{filteredProviders.map((provider) => {
-        const enabled = enabledProviderIds.includes(provider.id);
-        const isCustom = addedGenericProviders.includes(provider.id as GenericProviderId);
-        const isPressing = reorder.state.activeId === provider.id && reorder.state.phase === "pressing";
-        const isPointerPlaceholder = reorder.state.activeId === provider.id && reorder.state.phase === "dragging";
-        const isDragging = reorder.state.activeId === provider.id && reorder.state.phase === "keyboard";
-        const isOver = reorder.state.phase === "keyboard"
-          && reorder.state.overId === provider.id
-          && reorder.state.activeId !== provider.id;
-        const reorderProps = reorder.getItemProps<HTMLButtonElement>(provider.id);
-        return <div
-          className={`provider-list-row${isPressing ? " is-pressing" : ""}${isPointerPlaceholder ? " is-placeholder" : ""}${isDragging ? " is-dragging" : ""}${isOver ? " is-over" : ""}`}
-          key={provider.id}
-          ref={(element) => {
-            if (element) providerRowElementsRef.current.set(provider.id, element);
-            else providerRowElementsRef.current.delete(provider.id);
-          }}
-        ><button
-            type="button"
-            className={`provider-list-item ${provider.id === selectedSettingsProvider.id ? "is-selected" : ""}`}
-            {...reorderProps}
-            onClick={() => selectSettingsProvider(provider.id)}
-            onContextMenu={(event) => {
-              if (!isCustom) {
-                setProviderContextMenu(null);
-                return;
-              }
-              event.preventDefault();
-              showProviderContextMenu(provider.id, event.clientX, event.clientY);
-            }}
-            onKeyDown={(event) => {
-              reorderProps.onKeyDown(event);
-              if (event.defaultPrevented) return;
-              if (!isCustom || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return;
-              event.preventDefault();
-              const rect = event.currentTarget.getBoundingClientRect();
-              showProviderContextMenu(provider.id, rect.left + 28, rect.bottom - 4);
-            }}
-            aria-haspopup={isCustom ? "menu" : undefined}
-            aria-expanded={isCustom ? providerContextMenu?.providerId === provider.id : undefined}
-          ><ProviderIcon provider={provider} /><span className="provider-list-copy"><strong>{provider.vendor}</strong></span><span className={`provider-list-status-dot ${enabled ? "is-enabled" : ""}`} aria-hidden="true" /><span className="sr-only">{enabled ? "已启用" : "未启用"}</span></button></div>;
-      })}</nav>
-      {draggedProvider && dragOverlayStyle && <div
-        className="provider-list-row provider-drag-overlay"
-        style={dragOverlayStyle}
-        aria-hidden="true"
-      ><div className={`provider-list-item ${draggedProvider.id === selectedSettingsProvider.id ? "is-selected" : ""}`}>
-          <ProviderIcon provider={draggedProvider} />
-          <span className="provider-list-copy"><strong>{draggedProvider.vendor}</strong></span>
-          <span className={`provider-list-status-dot ${draggedProviderEnabled ? "is-enabled" : ""}`} />
-        </div></div>}
-      <span className="sr-only" role="status" {...reorder.liveRegionProps} />
-      <div className="provider-column-footer"><button type="button" className="provider-add-button" onClick={() => openAddProvider()}>＋ 添加自定义供应商</button></div>
-    </aside>;
+
+    return (
+      <aside className="settings-provider-column flex h-full w-[clamp(184px,26cqw,280px)] shrink-0 flex-col border-r border-border bg-surface-subtle">
+        <div className="p-2.5 pb-2">
+          <div className="provider-search relative flex items-center">
+            <SearchIcon className="provider-search-icon pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+            <Input
+              autoComplete="off"
+              aria-label="搜索供应商或分组"
+              value={providerSearch}
+              onChange={(event) => setProviderSearch(event.target.value)}
+              placeholder="搜索供应商或分组"
+              className="h-8 rounded-lg border-border/80 bg-card pl-8 text-xs shadow-none focus-visible:border-foreground/35 focus-visible:bg-card"
+            />
+          </div>
+        </div>
+
+        <div className="provider-list-heading flex items-center justify-between px-3.5 py-1.5 text-[11px] font-medium text-muted-foreground">
+          <span>可用接口</span>
+          <strong className="font-medium tabular-nums text-muted-foreground">
+            {filteredProviders.length}
+          </strong>
+        </div>
+
+        <nav
+          className={cn(
+            "provider-list-nav flex-1 space-y-1 overflow-y-auto px-2.5 pb-2.5",
+            reorder.state.phase === "dragging" && "is-pointer-dragging",
+          )}
+          aria-label="供应商列表"
+        >
+          {filteredProviders.map((provider) => {
+            const enabled = enabledProviderIds.includes(provider.id);
+            const isCustom = addedGenericProviders.includes(provider.id as GenericProviderId);
+            const isSelected = provider.id === selectedSettingsProvider.id;
+            const isPressing = reorder.state.activeId === provider.id && reorder.state.phase === "pressing";
+            const isPointerPlaceholder = reorder.state.activeId === provider.id && reorder.state.phase === "dragging";
+            const isDragging = reorder.state.activeId === provider.id && reorder.state.phase === "keyboard";
+            const isOver =
+              reorder.state.phase === "keyboard" &&
+              reorder.state.overId === provider.id &&
+              reorder.state.activeId !== provider.id;
+            const reorderProps = reorder.getItemProps<HTMLButtonElement>(provider.id);
+            return (
+              <div
+                className={cn(
+                  "provider-list-row rounded-lg transition-transform duration-150",
+                  isPressing && "is-pressing scale-[0.98]",
+                  isPointerPlaceholder && "is-placeholder opacity-35",
+                  isDragging && "is-dragging ring-1 ring-foreground/30",
+                  isOver && "is-over bg-accent",
+                )}
+                key={provider.id}
+                ref={(element) => {
+                  if (element) providerRowElementsRef.current.set(provider.id, element);
+                  else providerRowElementsRef.current.delete(provider.id);
+                }}
+              >
+                <button
+                  type="button"
+                  className={cn(
+                    "provider-list-item flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+                    isSelected
+                      ? "is-selected bg-card font-medium text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80"
+                      : "text-muted-foreground hover:bg-accent/80 hover:text-foreground",
+                  )}
+                  {...reorderProps}
+                  onClick={() => selectSettingsProvider(provider.id)}
+                  onContextMenu={(event) => {
+                    if (!isCustom) {
+                      setProviderContextMenu(null);
+                      return;
+                    }
+                    event.preventDefault();
+                    showProviderContextMenu(provider.id, event.clientX, event.clientY);
+                  }}
+                  onKeyDown={(event) => {
+                    reorderProps.onKeyDown(event);
+                    if (event.defaultPrevented) return;
+                    if (!isCustom || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return;
+                    event.preventDefault();
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    showProviderContextMenu(provider.id, rect.left + 28, rect.bottom - 4);
+                  }}
+                  aria-haspopup={isCustom ? "menu" : undefined}
+                  aria-expanded={isCustom ? providerContextMenu?.providerId === provider.id : undefined}
+                >
+                  <ProviderIcon provider={provider} size="xs" />
+                  <span className="provider-list-copy min-w-0 flex-1 truncate">
+                    <strong className="block truncate text-[13px] font-medium">{provider.vendor}</strong>
+                  </span>
+                  <span
+                    className={cn(
+                      "provider-list-status-dot size-[7px] shrink-0 rounded-full transition-colors",
+                      enabled ? "is-enabled bg-emerald-500 ring-2 ring-emerald-500/20" : "bg-black/14 dark:bg-white/16",
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="sr-only">{enabled ? "已启用" : "未启用"}</span>
+                </button>
+              </div>
+            );
+          })}
+        </nav>
+
+        {draggedProvider && dragOverlayStyle && (
+          <div
+            className="provider-list-row provider-drag-overlay"
+            style={dragOverlayStyle}
+            aria-hidden="true"
+          >
+            <div
+              className={cn(
+                "provider-list-item flex items-center gap-2.5 rounded-lg border border-border bg-popover px-2.5 py-2 shadow-[var(--shadow-float)] backdrop-blur-md",
+                draggedProvider.id === selectedSettingsProvider.id && "is-selected bg-card text-foreground",
+              )}
+            >
+              <ProviderIcon provider={draggedProvider} size="xs" />
+              <span className="provider-list-copy min-w-0 flex-1 truncate">
+                <strong className="block truncate text-[13px] font-medium">{draggedProvider.vendor}</strong>
+              </span>
+              <span
+                className={cn(
+                  "provider-list-status-dot size-[7px] shrink-0 rounded-full",
+                  draggedProviderEnabled ? "is-enabled bg-emerald-500 ring-2 ring-emerald-500/20" : "bg-black/14 dark:bg-white/16",
+                )}
+              />
+            </div>
+          </div>
+        )}
+
+        <span className="sr-only" role="status" {...reorder.liveRegionProps} />
+        <div className="provider-column-footer border-t border-border p-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            className="provider-add-button h-8 w-full justify-center rounded-lg text-xs font-normal text-muted-foreground hover:text-foreground"
+            onClick={() => openAddProvider()}
+          >
+            ＋ 添加自定义供应商
+          </Button>
+        </div>
+      </aside>
+    );
   }
 
   function renderSettingsContent() {
     switch (settingsPage) {
       case "providers":
       case "generic":
-        return <div className="settings-provider-page">{renderProviderColumn()}{renderProviderDetails()}</div>;
+        return (
+          <div className="settings-provider-page flex h-full min-h-0 min-w-0 items-stretch">
+            {renderProviderColumn()}
+            {renderProviderDetails()}
+          </div>
+        );
       case "preferences":
         return renderPreferencesPage();
       case "shortcuts":
-        return <>
-          <header className="preferences-section-heading"><h2>快捷键</h2></header>
-          <ShortcutSettings shortcut={selectionShortcut} screenshotShortcut={screenshotShortcut} quickTranslateShortcut={quickTranslateShortcut} />
-        </>;
+        return (
+          <div className="mx-auto w-full max-w-[960px] space-y-2.5">
+            <header className="preferences-section-heading px-0.5">
+              <h2 className="text-xs font-medium text-muted-foreground">快捷键</h2>
+            </header>
+            <ShortcutSettings
+              shortcut={selectionShortcut}
+              screenshotShortcut={screenshotShortcut}
+              quickTranslateShortcut={quickTranslateShortcut}
+            />
+          </div>
+        );
       case "proxy":
         return renderProxyPage();
       case "about":
@@ -965,36 +1383,119 @@ export function SettingsWindow() {
     }
   }
 
-  return <main className="app-shell settings-window-shell">
-    <section className="settings-shell settings-shell-single">
-      <div className="settings-topbar" onMouseDown={beginWindowDrag}>
-        <div className="settings-brand">
-          <img src={appIcon} alt="Duuink 图标" /><div><strong>Duuink</strong></div>
-        </div>
-        <div className="settings-window-actions">
-          <button type="button" className="settings-window-button settings-minimize-button"
-            onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)} aria-label="最小化" title="最小化"><Icon name="minimize" /></button>
-          <button type="button" className="settings-close-button" onClick={() => {
-            flushProviderAutoSaves();
-            void flushPreferenceUpdates().catch(() => undefined);
-            void nativeInvoke("hide_settings_window");
-          }}
-            aria-label="关闭设置" title="关闭设置"><Icon name="close" /></button>
-        </div>
-      </div>
-      <aside className="settings-nav-panel">
-        <nav className="settings-primary-nav" aria-label="设置分类">
-          {SETTINGS_NAV_ITEMS.map(({ page, label }) => <button key={page} type="button"
-            className={activeNavPage === page ? "is-active" : ""} onClick={() => switchSettingsPage(page)}>
-            <SettingsNavIcon name={page} />{label}
-          </button>)}
-        </nav>
-      </aside>
-      <section ref={settingsMainRef} className="settings-main">
-        <div className="settings-content-page">{renderSettingsContent()}</div>
-        {notice && <p className="notice" role="status">{notice}</p>}
-      </section>
-      {renderModelDialog()}{renderEditModelDialog()}{renderProviderContextMenu()}
-    </section>
-  </main>;
+  const isProviderWorkspace = settingsPage === "providers" || settingsPage === "generic";
+
+  return (
+    <TooltipProvider delayDuration={350}>
+      <main className="app-shell settings-window-shell flex h-full w-full flex-col overflow-hidden bg-canvas text-foreground">
+        <section className="settings-shell settings-shell-single grid h-full grid-cols-[clamp(152px,18vw,224px)_minmax(0,1fr)] grid-rows-[44px_minmax(0,1fr)] overflow-hidden">
+          <div
+            className="settings-topbar col-span-2 flex h-11 select-none items-center justify-between border-b border-border bg-sidebar px-4"
+            onMouseDown={beginWindowDrag}
+            onDoubleClick={(event) => {
+              if ((event.target as HTMLElement).closest("button, input, textarea, select, a")) return;
+              toggleMaximize();
+            }}
+          >
+            <div className="settings-brand flex min-w-0 items-center gap-2">
+              <BrandMark className="app-icon size-[18px] shrink-0 text-foreground opacity-90" ariaLabel="Duuink 图标" />
+              <div className="min-w-0">
+                <strong className="block truncate text-[13.5px] font-semibold tracking-tight text-foreground">Duuink</strong>
+              </div>
+            </div>
+            <div className="settings-window-actions flex shrink-0 items-center gap-1">
+              <ActionTooltip label="最小化">
+                <button
+                  type="button"
+                  className="settings-window-button settings-minimize-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  onClick={() => void nativeInvoke<void>("minimize_window").catch(() => undefined)}
+                  aria-label="最小化"
+                >
+                  <Icon name="minimize" />
+                </button>
+              </ActionTooltip>
+              <ActionTooltip label={isMaximized ? "还原" : "最大化"}>
+                <button
+                  type="button"
+                  className="settings-window-button settings-maximize-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  onClick={toggleMaximize}
+                  aria-label={isMaximized ? "还原窗口" : "最大化"}
+                  aria-pressed={isMaximized}
+                >
+                  <Icon name={isMaximized ? "restore" : "maximize"} />
+                </button>
+              </ActionTooltip>
+              <ActionTooltip label="关闭设置">
+                <button
+                  type="button"
+                  className="settings-close-button inline-grid size-7 place-items-center rounded-[7px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => {
+                    flushProviderAutoSaves();
+                    void flushPreferenceUpdates().catch(() => undefined);
+                    void nativeInvoke("hide_settings_window");
+                  }}
+                  aria-label="关闭设置"
+                >
+                  <Icon name="close" />
+                </button>
+              </ActionTooltip>
+            </div>
+          </div>
+
+          <aside className="settings-nav-panel flex min-w-0 flex-col overflow-y-auto border-r border-border bg-sidebar p-2.5">
+            <nav className="settings-primary-nav flex flex-col gap-1" aria-label="设置分类">
+              {SETTINGS_NAV_ITEMS.map(({ page, label }) => {
+                const active = activeNavPage === page;
+                return (
+                  <button
+                    key={page}
+                    type="button"
+                    className={cn(
+                      "flex h-[34px] min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+                      active
+                        ? "is-active bg-card font-medium text-foreground shadow-[var(--shadow-control)] ring-1 ring-border/80"
+                        : "font-normal text-muted-foreground hover:bg-accent/80 hover:text-foreground",
+                    )}
+                    onClick={() => switchSettingsPage(page)}
+                  >
+                    <SettingsNavIcon name={page} />
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+
+          <section
+            ref={settingsMainRef}
+            className={cn(
+              "settings-main @container min-h-0 min-w-0 bg-canvas",
+              isProviderWorkspace
+                ? "flex flex-col overflow-hidden p-0"
+                : "overflow-y-auto px-5 py-6 @md:px-7 @md:py-7 @3xl:px-10 @3xl:py-8",
+            )}
+          >
+            <div className={cn("settings-content-page", isProviderWorkspace ? "min-h-0 min-w-0 flex-1" : "w-full min-w-0")}>
+              {renderSettingsContent()}
+            </div>
+            {notice && (
+              <p
+                className={cn(
+                  "notice mt-4 rounded-[10px] border border-border bg-card px-3.5 py-2.5 text-xs text-muted-foreground shadow-[var(--shadow-card)]",
+                  isProviderWorkspace ? "mx-5 mb-4 @md:mx-7" : "mx-auto w-full max-w-[960px]",
+                )}
+                role="status"
+              >
+                {notice}
+              </p>
+            )}
+          </section>
+
+          {renderModelDialog()}
+          {renderEditModelDialog()}
+          {renderProviderContextMenu()}
+        </section>
+      </main>
+    </TooltipProvider>
+  );
 }

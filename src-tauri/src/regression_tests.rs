@@ -630,7 +630,6 @@ fn legacy_preferences_default_to_the_system_proxy() {
     assert_eq!(preferences.proxy_port, "7890");
     assert_eq!(preferences.proxy_bypass, DEFAULT_PROXY_BYPASS);
     assert_eq!(preferences.theme_mode, ThemeMode::System);
-    assert_eq!(preferences.accent_color, AccentColor::Blue);
     assert_eq!(preferences.source_font_size, 14);
     assert_eq!(preferences.translation_font_size, 16);
     assert!(preferences.provider_order.is_empty());
@@ -649,7 +648,6 @@ fn proxy_preferences_use_frontend_field_names() {
     assert_eq!(value["proxyUrl"], "http://127.0.0.1:7890");
     assert_eq!(value["proxyType"], "http");
     assert_eq!(value["proxyHost"], "127.0.0.1");
-    assert_eq!(value["accentColor"], "blue");
 }
 
 #[test]
@@ -815,36 +813,19 @@ fn direction_switch_is_per_model_and_refresh_retains_its_own_language() {
 }
 
 #[test]
-fn legacy_preferences_keep_default_fonts_and_preserve_other_preferences() {
-    let old: UserPreferences = serde_json::from_value(serde_json::json!({
-        "autoSelection": false, "keepOnTop": true,
-        "sourceFontSize": 18, "translationFontSize": 20
-    })).unwrap();
-    assert!(old.source_font.is_none());
-    assert!(old.translation_font.is_none());
-    assert!(!old.auto_selection);
-    assert!(old.keep_on_top);
-    assert_eq!(old.source_font_size, 18);
-    assert_eq!(old.translation_font_size, 20);
-    let mut saved = old.clone();
-    saved.source_font = Some("system-0123456789abcdef".into());
-    let restored: UserPreferences = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
-    assert_eq!(restored.source_font, saved.source_font);
-    assert!(restored.translation_font.is_none());
-    assert_eq!(restored.source_font_size, old.source_font_size);
-}
-
-#[test]
-fn retired_imported_font_preferences_fall_back_without_resetting_other_fields() {
+fn legacy_font_selection_fields_are_ignored_without_altering_other_preferences() {
     let restored: UserPreferences = serde_json::from_value(serde_json::json!({
-        "autoSelection": true,
-        "sourceFont": "0123456789abcdef", "translationFont": "system-0123456789abcdef",
-        "sourceFontSize": 18, "keepOnTop": true
+        "autoSelection": false,
+        "keepOnTop": true,
+        "sourceFont": "system-0123456789abcdef",
+        "translationFont": "0123456789abcdef",
+        "sourceFontSize": 18,
+        "translationFontSize": 20
     })).unwrap();
-    assert!(restored.source_font.is_none());
-    assert_eq!(restored.translation_font.as_deref(), Some("system-0123456789abcdef"));
-    assert_eq!(restored.source_font_size, 18);
+    assert!(!restored.auto_selection);
     assert!(restored.keep_on_top);
+    assert_eq!(restored.source_font_size, 18);
+    assert_eq!(restored.translation_font_size, 20);
 }
 
 #[test]
@@ -878,4 +859,22 @@ fn credential_cleanup_targets_all_known_and_custom_accounts() {
         );
     }
     assert!(!accounts.iter().any(|account| account.contains("invalid-id")));
+}
+
+#[test]
+fn tray_icon_assets_decode_for_both_light_and_dark_taskbars() {
+    let light = tray_icon_image_for_taskbar(true).expect("light taskbar tray icon should decode");
+    let dark = tray_icon_image_for_taskbar(false).expect("dark taskbar tray icon should decode");
+    assert_eq!((light.width(), light.height()), (32, 32));
+    assert_eq!((dark.width(), dark.height()), (32, 32));
+    assert_ne!(light.rgba(), dark.rgba());
+}
+
+#[test]
+fn default_window_icon_uses_high_resolution_frame_for_windows_taskbar() {
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    let icon = context
+        .default_window_icon()
+        .expect("default window icon should be embedded");
+    assert_eq!((icon.width(), icon.height()), (256, 256));
 }

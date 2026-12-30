@@ -15,10 +15,10 @@
       {
         "label": "main",
         "title": "Duuink",
-        "width": 480,
-        "height": 660,
-        "minWidth": 390,
-        "minHeight": 430,
+        "width": 440,
+        "height": 460,
+        "minWidth": 340,
+        "minHeight": 280,
         "decorations": false,
         "shadow": true,
         "transparent": false,
@@ -26,7 +26,7 @@
         "skipTaskbar": false,
         "minimizable": true,
         "visible": false,
-        "resizable": false
+        "resizable": true
       }
     ],
     "security": {

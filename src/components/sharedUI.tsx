@@ -1,44 +1,110 @@
-import type { SettingsProviderId } from "../lib/providerTypes";
-import { type ThemeMode, type AccentColor, clampFontSize, nativeInvoke } from "../hooks/useUserPreferences";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { type SettingsProvider, type ModelChoice, PROVIDER_IMAGE_ICONS, withCustomProviderIdentity, settingsProvider, ACCENT_COLOR_OPTIONS } from "../lib/providerCatalog";
+import {
+  AlertCircle,
+  ArrowLeftFromLine,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  CircleAlert,
+  Cpu,
+  Eye,
+  EyeOff,
+  History,
+  Info,
+  Keyboard,
+  Loader2,
+  Maximize2,
+  Menu,
+  Minimize2,
+  Minus,
+  Monitor,
+  Moon,
+  Network,
+  Pin,
+  Plus,
+  RotateCw,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { SettingsProviderId } from "../lib/providerTypes";
+import { type ThemeMode, clampFontSize, nativeInvoke } from "../hooks/useUserPreferences";
+import {
+  type SettingsProvider,
+  type ModelChoice,
+  PROVIDER_IMAGE_ICONS,
+  withCustomProviderIdentity,
+  settingsProvider,
+} from "../lib/providerCatalog";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 // GitHub mark from Simple Icons 16.28.0 (CC0-1.0).
-const GITHUB_ICON_PATH = "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12";
+const GITHUB_ICON_PATH =
+  "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12";
 
-export function ProviderIcon({ provider }: { provider: { id: string; mark: string } }) {
+export function ProviderIcon({
+  provider,
+  size = "default",
+}: {
+  provider: { id: string; mark: string };
+  size?: "xs" | "sm" | "default";
+}) {
   const imageIcon = PROVIDER_IMAGE_ICONS[provider.id as SettingsProviderId];
+  const boxSize =
+    size === "xs"
+      ? "size-[18px] rounded-[6px]"
+      : size === "sm"
+        ? "size-[22px] rounded-[7px]"
+        : "size-6 rounded-lg";
+  const imgSize = size === "xs" ? "size-3" : size === "sm" ? "size-3.5" : "size-4";
+  const textSize = size === "xs" ? "text-[10px]" : "text-[11px]";
+
   if (imageIcon) {
-    return <span className={`provider-mark provider-brand-mark ${imageIcon.className}`} aria-hidden="true"><img className="provider-brand-image" src={imageIcon.src} alt="" /></span>;
+    return (
+      <span
+        className={cn(
+          "provider-mark provider-brand-mark inline-grid shrink-0 place-items-center overflow-hidden border border-border/80 bg-[#fffdf9] shadow-[0_1px_1px_rgba(48,36,24,0.04)]",
+          boxSize,
+          imageIcon.className,
+        )}
+        aria-hidden="true"
+      >
+        <img
+          className={cn("provider-brand-image block object-contain", imgSize)}
+          src={imageIcon.src}
+          alt=""
+        />
+      </span>
+    );
   }
-  return <span className="provider-mark provider-custom-mark" aria-hidden="true">{provider.mark}</span>;
+  return (
+    <span
+      className={cn(
+        "provider-mark provider-custom-mark inline-grid shrink-0 place-items-center border border-border bg-surface-subtle font-semibold text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.03)]",
+        boxSize,
+        textSize,
+      )}
+      aria-hidden="true"
+    >
+      {provider.mark}
+    </span>
+  );
 }
 
-function useDismissiblePopover(open: boolean, close: () => void) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(close);
-  closeRef.current = close;
-
-  useEffect(() => {
-    if (!open) return;
-    const closeOnOutsideClick = (event: globalThis.MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) closeRef.current();
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeRef.current();
-    };
-    document.addEventListener("mousedown", closeOnOutsideClick);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("mousedown", closeOnOutsideClick);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [open]);
-
-  return rootRef;
-}
-
-export function useDialogLifecycle(open: boolean, onClose: () => void, initialFocusRef: RefObject<HTMLElement | null>, restoreFocusRef?: RefObject<HTMLElement | null>) {
+export function useDialogLifecycle(
+  open: boolean,
+  onClose: () => void,
+  initialFocusRef: RefObject<HTMLElement | null>,
+  restoreFocusRef?: RefObject<HTMLElement | null>,
+) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -57,7 +123,13 @@ export function useDialogLifecycle(open: boolean, onClose: () => void, initialFo
   }, [open, initialFocusRef, restoreFocusRef]);
 }
 
-export function ApiKeyInput({ id, value, onChange, placeholder = "", required = false }: {
+export function ApiKeyInput({
+  id,
+  value,
+  onChange,
+  placeholder = "",
+  required = false,
+}: {
   id: string;
   value: string;
   onChange: (value: string) => void;
@@ -65,113 +137,357 @@ export function ApiKeyInput({ id, value, onChange, placeholder = "", required = 
   required?: boolean;
 }) {
   const [visible, setVisible] = useState(false);
-  return <div className="api-key-input-wrap">
-    <input autoComplete="off" id={id} value={value} onChange={(event) => onChange(event.target.value)} type={visible ? "text" : "password"} placeholder={placeholder} required={required} />
-    <button type="button" className="api-key-toggle" onClick={() => setVisible((current) => !current)} aria-label={visible ? "隐藏 API Key" : "显示 API Key"} title={visible ? "隐藏 API Key" : "显示 API Key"}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-5.5 9.5-5.5 9.5 5.5 9.5 5.5-3.4 5.5-9.5 5.5S2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.5" /></svg></button>
-  </div>;
+  return (
+    <div className="api-key-input-wrap relative flex items-center">
+      <Input
+        autoComplete="off"
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        type={visible ? "text" : "password"}
+        placeholder={placeholder}
+        required={required}
+        className="pr-8"
+      />
+      <button
+        type="button"
+        className="api-key-toggle absolute right-1.5 inline-grid size-6 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+        onClick={() => setVisible((current) => !current)}
+        aria-label={visible ? "隐藏 API Key" : "显示 API Key"}
+        title={visible ? "隐藏 API Key" : "显示 API Key"}
+      >
+        {visible ? <EyeOff className="size-3.5" strokeWidth={1.5} /> : <Eye className="size-3.5" strokeWidth={1.5} />}
+      </button>
+    </div>
+  );
 }
 
-export function ModelPicker({ value, choices, onChange, ariaLabel, disabled = false }: { value: string | null; choices: ModelChoice[]; onChange: (choice: ModelChoice) => void; ariaLabel: string; disabled?: boolean }) {
+export function ModelPicker({
+  value,
+  choices,
+  onChange,
+  ariaLabel,
+  disabled = false,
+  align = "left",
+  side = "bottom",
+  variant = "outline",
+}: {
+  value: string | null;
+  choices: ModelChoice[];
+  onChange: (choice: ModelChoice) => void;
+  ariaLabel: string;
+  disabled?: boolean;
+  align?: "left" | "right";
+  side?: "top" | "bottom";
+  variant?: "outline" | "ghost";
+}) {
   const [open, setOpen] = useState(false);
-  const rootRef = useDismissiblePopover(open, () => setOpen(false));
   const selectedChoice = choices.find((choice) => choice.id === value) ?? null;
   const providerForChoice = (choice: ModelChoice) => {
     const provider = settingsProvider(choice.providerId);
     return provider ? withCustomProviderIdentity(provider, choice.vendor) : provider;
   };
   const selectedProvider = selectedChoice ? providerForChoice(selectedChoice) : null;
+  const isDisabled = disabled || choices.length === 0;
 
-  return <div className={`model-picker${open ? " is-open" : ""}`} ref={rootRef}>
-    <button className="model-picker-trigger" type="button" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((current) => !current)} disabled={disabled || choices.length === 0}>
-      {selectedProvider ? <ProviderIcon provider={selectedProvider} /> : <span className="model-picker-placeholder-icon" aria-hidden="true">◇</span>}
-      <span className="model-picker-value">{selectedChoice && selectedProvider ? <strong>{selectedChoice.model}/{selectedProvider.vendor}</strong> : <strong>未设置默认模型</strong>}</span>
-    </button>
-    {open && <div className="model-picker-menu" role="listbox" aria-label={ariaLabel}>{choices.map((choice) => { const provider = providerForChoice(choice); if (!provider) return null; const selected = choice.id === value; return <button className={`model-picker-option${selected ? " is-selected" : ""}`} type="button" role="option" aria-selected={selected} key={choice.id} onClick={() => { onChange(choice); setOpen(false); }}><ProviderIcon provider={provider} /><span><strong>{choice.model}/{provider.vendor}</strong></span>{selected && <span className="model-picker-selected-dot" aria-hidden="true" />}</button>; })}</div>}
-  </div>;
+  return (
+    <Popover open={open} onOpenChange={(nextOpen) => { if (!isDisabled) setOpen(nextOpen); }}>
+      <div className={cn("model-picker relative min-w-0", open && "is-open")}>
+        <PopoverTrigger asChild>
+          <button
+            className={cn(
+              "model-picker-trigger inline-flex max-w-full items-center gap-2 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50",
+              variant === "ghost"
+                ? cn(
+                    "h-7 rounded-[7px] px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground",
+                    open && "bg-accent text-foreground",
+                  )
+                : cn(
+                    "h-[34px] rounded-lg border border-input bg-card px-2.5 text-[13px] text-foreground shadow-[var(--shadow-control)] hover:border-border-strong",
+                    open && "border-foreground/40 ring-[3px] ring-ring/15",
+                  ),
+            )}
+            type="button"
+            aria-label={ariaLabel}
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            disabled={isDisabled}
+          >
+            {selectedProvider ? (
+              <ProviderIcon provider={selectedProvider} size={variant === "ghost" ? "xs" : "sm"} />
+            ) : (
+              <span
+                className="model-picker-placeholder-icon inline-grid size-[18px] shrink-0 place-items-center rounded-[6px] bg-muted text-muted-foreground"
+                aria-hidden="true"
+              >
+                <Cpu className="size-3" strokeWidth={1.5} />
+              </span>
+            )}
+            <span className="model-picker-value min-w-0 flex-1 truncate">
+              {selectedChoice && selectedProvider ? (
+                <strong
+                  className={cn(
+                    "truncate font-medium",
+                    variant === "ghost" ? "text-xs text-foreground" : "text-[13px] text-foreground",
+                  )}
+                >
+                  {selectedChoice.model}/{selectedProvider.vendor}
+                </strong>
+              ) : (
+                <strong className="truncate text-xs font-normal text-muted-foreground">未设置默认模型</strong>
+              )}
+            </span>
+            <ChevronDown
+              className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-180")}
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align={align === "right" ? "end" : "start"}
+          side={side}
+          sideOffset={6}
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          className="model-picker-menu grid max-h-[240px] w-[min(288px,calc(100vw-32px))] gap-0.5 overflow-y-auto p-1.5"
+          role="listbox"
+          aria-label={ariaLabel}
+        >
+          {choices.map((choice) => {
+            const provider = providerForChoice(choice);
+            if (!provider) return null;
+            const selected = choice.id === value;
+            return (
+              <button
+                className={cn(
+                  "model-picker-option flex min-h-[34px] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-popover-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none",
+                  selected && "is-selected bg-primary-soft text-foreground",
+                )}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                key={choice.id}
+                onClick={() => {
+                  onChange(choice);
+                  setOpen(false);
+                }}
+              >
+                <ProviderIcon provider={provider} size="xs" />
+                <span className="min-w-0 flex-1 truncate">
+                  <strong className="block truncate text-[12.5px] font-medium">
+                    {choice.model}/{provider.vendor}
+                  </strong>
+                </span>
+                {selected && (
+                  <Check className="size-3.5 shrink-0 text-foreground" strokeWidth={1.8} aria-hidden="true" />
+                )}
+              </button>
+            );
+          })}
+        </PopoverContent>
+      </div>
+    </Popover>
+  );
 }
 
-export function InlineSelect({ value, options, onChange, ariaLabel, disabled = false, showCheck = true }: { value: string; options: string[]; onChange: (value: string) => void; ariaLabel: string; disabled?: boolean; showCheck?: boolean }) {
+export function InlineSelect({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  disabled = false,
+  showCheck = true,
+  portal = true,
+  className,
+}: {
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+  ariaLabel: string;
+  disabled?: boolean;
+  showCheck?: boolean;
+  portal?: boolean;
+  className?: string;
+}) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
-  const rootRef = useDismissiblePopover(open, () => setOpen(false));
   const selectedIndex = Math.max(0, options.indexOf(value));
+  const isDisabled = disabled || options.length === 0;
 
   function choose(option: string) {
-    onChange(option); setOpen(false); triggerRef.current?.focus();
+    onChange(option);
+    setOpen(false);
+    triggerRef.current?.focus();
   }
 
-  return <div className={`inline-select${open ? " is-open" : ""}`} ref={rootRef} onBlur={(event) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
-  }} onKeyDown={(event) => {
-    if (disabled || options.length === 0) return;
-    if (event.key === "Tab") { setOpen(false); return; }
-    if (event.key === "Escape") { setOpen(false); triggerRef.current?.focus(); return; }
-    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-      event.preventDefault();
-      const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1
-        : !open ? selectedIndex : (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
-      setActiveIndex(next); setOpen(true); triggerRef.current?.focus();
-    } else if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      if (open) choose(options[activeIndex] ?? options[selectedIndex]);
-      else { setActiveIndex(selectedIndex); setOpen(true); }
-    }
-  }}>
-    <button ref={triggerRef} className="inline-select-trigger" type="button" role="combobox" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined} disabled={disabled || options.length === 0} onClick={() => { setActiveIndex(selectedIndex); setOpen((current) => !current); }}>
-      <span>{value}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
-    </button>
-    {open && <div id={listId} className="inline-select-menu" role="listbox" aria-label={ariaLabel}>{options.map((option, index) => <button id={`${listId}-${index}`} tabIndex={-1} className={`inline-select-option${option === value ? " is-selected" : ""}${index === activeIndex ? " is-active" : ""}`} type="button" role="option" aria-selected={option === value} key={option} onMouseEnter={() => setActiveIndex(index)} onClick={() => choose(option)}><span>{option}</span>{showCheck && option === value && <span className="inline-select-check" aria-hidden="true">✓</span>}</button>)}</div>}
-  </div>;
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (isDisabled) return;
+        if (nextOpen) setActiveIndex(selectedIndex);
+        setOpen(nextOpen);
+      }}
+    >
+      <div
+        className={cn("inline-select relative min-w-[136px]", open && "is-open", className)}
+        onKeyDown={(event) => {
+          if (isDisabled) return;
+          if (event.key === "Tab") {
+            setOpen(false);
+            return;
+          }
+          if (event.key === "Escape") {
+            setOpen(false);
+            triggerRef.current?.focus();
+            return;
+          }
+          if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+            event.preventDefault();
+            const next =
+              event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? options.length - 1
+                  : !open
+                    ? selectedIndex
+                    : (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+            setActiveIndex(next);
+            setOpen(true);
+            triggerRef.current?.focus();
+          } else if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            if (open) choose(options[activeIndex] ?? options[selectedIndex]);
+            else {
+              setActiveIndex(selectedIndex);
+              setOpen(true);
+            }
+          }
+        }}
+      >
+        <PopoverTrigger asChild>
+          <button
+            ref={triggerRef}
+            className={cn(
+              "inline-select-trigger flex h-[34px] w-full items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 text-[13px] font-normal text-foreground shadow-[var(--shadow-control)] transition-all duration-150 hover:border-border-strong focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/18 disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-50 disabled:shadow-none",
+              open && "border-foreground/40 ring-[3px] ring-ring/15",
+            )}
+            type="button"
+            role="combobox"
+            aria-label={ariaLabel}
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            aria-controls={open ? listId : undefined}
+            aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
+            disabled={isDisabled}
+          >
+            <span className="truncate">{value}</span>
+            <ChevronDown
+              className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-180")}
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          id={listId}
+          portal={portal}
+          align="start"
+          sideOffset={5}
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          className="inline-select-menu grid max-h-[220px] min-w-[var(--radix-popover-trigger-width)] gap-0.5 overflow-y-auto p-1.5"
+          role="listbox"
+          aria-label={ariaLabel}
+        >
+          {options.map((option, index) => (
+            <button
+              id={`${listId}-${index}`}
+              tabIndex={-1}
+              className={cn(
+                "inline-select-option flex min-h-[32px] w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-1 text-left text-[13px] text-popover-foreground transition-colors hover:bg-accent focus-visible:outline-none",
+                option === value && "is-selected bg-primary-soft font-medium text-foreground",
+                index === activeIndex && option !== value && "is-active bg-accent",
+              )}
+              type="button"
+              role="option"
+              aria-selected={option === value}
+              key={option}
+              onMouseEnter={() => setActiveIndex(index)}
+              onClick={() => choose(option)}
+            >
+              <span className="truncate">{option}</span>
+              {showCheck && option === value && (
+                <span className="inline-select-check text-foreground" aria-hidden="true">
+                  <Check className="size-3.5" strokeWidth={1.8} />
+                </span>
+              )}
+            </button>
+          ))}
+        </PopoverContent>
+      </div>
+    </Popover>
+  );
 }
 
-export function SegmentedControl({ value, options, onChange, ariaLabel }: {
+export function SegmentedControl({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+}: {
   value: string;
   options: { value: string; label: string; icon?: ThemeMode }[];
   onChange: (value: string) => void;
   ariaLabel: string;
 }) {
-  return <div className="segmented-control" role="radiogroup" aria-label={ariaLabel}>
-    {options.map((option) => <button
-      type="button"
-      role="radio"
-      aria-checked={value === option.value}
-      className={value === option.value ? "is-selected" : ""}
-      key={option.value}
-      onClick={() => onChange(option.value)}
-    >{option.icon && <ThemeModeIcon mode={option.icon} />}{option.label}</button>)}
-  </div>;
+  return (
+    <div
+      className="segmented-control inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-[10px] bg-muted/90 p-[3px] ring-1 ring-inset ring-border/75"
+      role="radiogroup"
+      aria-label={ariaLabel}
+    >
+      {options.map((option) => {
+        const selected = value === option.value;
+        return (
+          <button
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            className={cn(
+              "inline-flex h-[28px] items-center gap-1.5 rounded-[7px] px-3 text-xs font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+              selected
+                ? "is-selected bg-card text-foreground shadow-[var(--shadow-control)]"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+            key={option.value}
+            onClick={() => onChange(option.value)}
+          >
+            {option.icon && <ThemeModeIcon mode={option.icon} />}
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 function ThemeModeIcon({ mode }: { mode: ThemeMode }) {
-  const paths: Record<ThemeMode, React.ReactNode> = {
-    light: <><circle cx="8" cy="8" r="2.5" /><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M13 3l-1.4 1.4M4.4 11.6 3 13" /></>,
-    dark: <path d="M8 2a4 4 0 0 0 6 6 6 6 0 1 1-6-6Z" />,
-    system: <><rect x="1.5" y="2.5" width="13" height="9" rx="1.5" /><path d="M5.5 14h5M8 11.5V14" /></>,
-  };
-  return <svg className="theme-mode-icon" viewBox="0 0 16 16" aria-hidden="true">{paths[mode]}</svg>;
-}
-
-export function AccentColorPicker({ value, onChange }: { value: AccentColor; onChange: (value: AccentColor) => void }) {
-  return <div className="accent-color-picker" role="radiogroup" aria-label="主题色">
-    {ACCENT_COLOR_OPTIONS.map((option) => <button
-      className={value === option.value ? "is-selected" : ""}
-      data-accent-value={option.value}
-      key={option.value}
-      type="button"
-      role="radio"
-      aria-checked={value === option.value}
-      aria-label={option.label}
-      title={option.label}
-      onClick={() => onChange(option.value)}
-    ><span aria-hidden="true" /></button>)}
-  </div>;
+  if (mode === "light") return <Sun className="theme-mode-icon size-3.5" strokeWidth={1.5} aria-hidden="true" />;
+  if (mode === "dark") return <Moon className="theme-mode-icon size-3.5" strokeWidth={1.5} aria-hidden="true" />;
+  return <Monitor className="theme-mode-icon size-3.5" strokeWidth={1.5} aria-hidden="true" />;
 }
 
 // Stays inside the native store's accepted range (12–20 in
-// src-tauri/src/lib.rs) so the UI can never submit a value the backend rejects.
-export function FontSizeStepper({ value, limits, onChange, ariaLabel }: {
+// src-tauri/src/config.rs) so the UI can never submit a value the backend rejects.
+export function FontSizeStepper({
+  value,
+  limits,
+  onChange,
+  ariaLabel,
+}: {
   value: number;
   limits: { min: number; max: number };
   onChange: (size: number) => void;
@@ -200,28 +516,52 @@ export function FontSizeStepper({ value, limits, onChange, ariaLabel }: {
     applySize(keyTargets[event.key]);
   }
 
-  return <div
-    className="font-size-stepper"
-    role="spinbutton"
-    aria-label={ariaLabel}
-    aria-valuemin={limits.min}
-    aria-valuemax={limits.max}
-    aria-valuenow={size}
-    aria-valuetext={`${size} 像素`}
-    aria-disabled={false}
-    tabIndex={0}
-    onKeyDown={handleKeyDown}
-  >
-    <span className="font-size-stepper-value" aria-hidden="true">{size}<small>px</small></span>
-    <span className="font-size-stepper-buttons">
-      <button type="button" tabIndex={-1} aria-label={`增大${ariaLabel}`} title={`增大${ariaLabel}`} disabled={size >= limits.max} onClick={() => applySize(size + 1)}>
-        <svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 6.4 6 1.6l5 4.8" /></svg>
-      </button>
-      <button type="button" tabIndex={-1} aria-label={`减小${ariaLabel}`} title={`减小${ariaLabel}`} disabled={size <= limits.min} onClick={() => applySize(size - 1)}>
-        <svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.6 6 6.4l5-4.8" /></svg>
-      </button>
-    </span>
-  </div>;
+  return (
+    <div
+      className="font-size-stepper inline-flex h-[34px] shrink-0 items-center overflow-hidden rounded-lg border border-input bg-card shadow-[var(--shadow-control)] transition-all duration-150 hover:border-border-strong focus-visible:border-foreground/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/18"
+      role="spinbutton"
+      aria-label={ariaLabel}
+      aria-valuemin={limits.min}
+      aria-valuemax={limits.max}
+      aria-valuenow={size}
+      aria-valuetext={`${size} 像素`}
+      aria-disabled={false}
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+    >
+      <span
+        className="font-size-stepper-value min-w-[50px] px-2.5 text-center text-[13px] font-medium tabular-nums text-foreground"
+        aria-hidden="true"
+      >
+        {size}
+        <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">px</small>
+      </span>
+      <span className="font-size-stepper-buttons flex h-full flex-col border-l border-border">
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={`增大${ariaLabel}`}
+          title={`增大${ariaLabel}`}
+          disabled={size >= limits.max}
+          onClick={() => applySize(size + 1)}
+          className="inline-grid h-1/2 w-6 place-items-center border-b border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          <ChevronUp className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={`减小${ariaLabel}`}
+          title={`减小${ariaLabel}`}
+          disabled={size <= limits.min}
+          onClick={() => applySize(size - 1)}
+          className="inline-grid h-1/2 w-6 place-items-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          <ChevronDown className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </span>
+    </div>
+  );
 }
 
 // Translate native validation failures into an actionable save/rollback notice.
@@ -229,16 +569,15 @@ export function preferenceNoticeMessage(error: string) {
   return error.includes("must be") ? "设置未保存，已恢复之前的值，请重试。" : error;
 }
 
-export function Icon({ name }: { name: "menu" | "close" | "chevron" | "pin" | "minimize" }) {
-  const paths: Record<string, React.ReactNode> = {
-    menu: <path d="M3 5h12M3 9h12M3 13h12" />,
-    close: <path d="m3 3 12 12M15 3 3 15" />,
-    chevron: <path d="m3 6 5 5 5-5" />,
-    pin: <><path d="M5 3.5h8M6 3.5v5.2l-2.8 3.1h11.6L12 8.7V3.5M9 11.8v4.7" /></>,
-    minimize: <path d="M3 9h12" />,
-  };
-
-  return <svg className={`ui-icon ui-icon-${name}`} viewBox="0 0 18 18" aria-hidden="true">{paths[name]}</svg>;
+export function Icon({ name }: { name: "menu" | "close" | "chevron" | "pin" | "minimize" | "maximize" | "restore" }) {
+  const cls = cn("ui-icon size-[15px]", `ui-icon-${name}`);
+  if (name === "menu") return <Menu className={cls} strokeWidth={1.5} aria-hidden="true" />;
+  if (name === "close") return <X className={cls} strokeWidth={1.5} aria-hidden="true" />;
+  if (name === "chevron") return <ChevronDown className={cls} strokeWidth={1.5} aria-hidden="true" />;
+  if (name === "pin") return <Pin className={cls} strokeWidth={1.5} aria-hidden="true" />;
+  if (name === "maximize") return <Maximize2 className="ui-icon ui-icon-maximize size-[13.5px]" strokeWidth={1.5} aria-hidden="true" />;
+  if (name === "restore") return <Minimize2 className="ui-icon ui-icon-restore size-[13.5px]" strokeWidth={1.5} aria-hidden="true" />;
+  return <Minus className={cls} strokeWidth={1.5} aria-hidden="true" />;
 }
 
 export function ProviderSetupNotice({ onOpenError }: { onOpenError: (message: string) => void }) {
@@ -246,17 +585,40 @@ export function ProviderSetupNotice({ onOpenError }: { onOpenError: (message: st
     void nativeInvoke("open_settings_window").catch((error) => onOpenError(String(error)));
   };
 
-  return <div className="provider-setup-notice" role="status">
-    <span className="provider-setup-notice-icon" aria-hidden="true">!</span>
-    <span className="provider-setup-notice-copy">
-      <strong>需要配置翻译供应商</strong>
-      <span>添加并启用供应商后即可开始翻译</span>
-    </span>
-    <button type="button" onClick={openSettings}>前往设置<span aria-hidden="true">→</span></button>
-  </div>;
+  return (
+    <div
+      className="provider-setup-notice flex items-center gap-3 rounded-xl border border-border bg-surface-subtle px-3.5 py-2.5 text-foreground shadow-[var(--shadow-card)]"
+      role="status"
+    >
+      <span
+        className="provider-setup-notice-icon inline-grid size-7 shrink-0 place-items-center rounded-lg border border-border bg-card text-muted-foreground shadow-[var(--shadow-control)]"
+        aria-hidden="true"
+      >
+        <AlertCircle className="size-3.5" strokeWidth={1.6} />
+      </span>
+      <span className="provider-setup-notice-copy min-w-0 flex-1 grid gap-0.5">
+        <strong className="text-[12.5px] font-medium leading-tight text-foreground">需要配置翻译供应商</strong>
+        <span className="text-[11.5px] text-muted-foreground">添加并启用供应商后即可开始翻译</span>
+      </span>
+      <Button size="sm" onClick={openSettings} className="shrink-0">
+        前往设置
+        <ArrowRight className="size-3" strokeWidth={1.6} aria-hidden="true" />
+      </Button>
+    </div>
+  );
 }
 
-export function ExpandableText({ text, kind, textClassName = "" }: { text: string; kind: "source" | "translation"; textClassName?: string }) {
+export function ExpandableText({
+  text,
+  kind,
+  textClassName = "",
+  fontSize,
+}: {
+  text: string;
+  kind: "source" | "translation";
+  textClassName?: string;
+  fontSize?: number;
+}) {
   const textRef = useRef<HTMLDivElement>(null);
   const measurementRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -264,9 +626,12 @@ export function ExpandableText({ text, kind, textClassName = "" }: { text: strin
   const paragraphs = text
     .split(/\r\n?|\n/)
     .filter((paragraph) => paragraph.trim().length > 0);
-  const renderParagraphs = () => paragraphs.map((paragraph, index) => (
-    <p className="text-paragraph" key={`${index}-${paragraph}`}>{paragraph}</p>
-  ));
+  const renderParagraphs = () =>
+    paragraphs.map((paragraph, index) => (
+      <p className="text-paragraph" key={`${index}-${paragraph}`}>
+        {paragraph}
+      </p>
+    ));
 
   useEffect(() => {
     setExpanded(false);
@@ -297,62 +662,99 @@ export function ExpandableText({ text, kind, textClassName = "" }: { text: strin
       document.fonts?.removeEventListener("loadingdone", measure);
       window.removeEventListener("translation-fonts-changed", measure);
     };
-  }, [expanded, text]);
+  }, [expanded, text, fontSize]);
 
   const toggleExpanded = () => setExpanded((current) => !current);
   const canExpand = overflowing;
   const textLabel = kind === "source" ? "原文" : "译文";
+  const fontStyle = fontSize ? { fontSize: `${fontSize}px` } : undefined;
 
-  return <div
-    className={`text-expandable ${kind}-expandable${expanded ? " is-expanded" : ""}${overflowing ? " is-overflowing" : ""}`}
-  >
-    <div ref={textRef} className={`text-content ${kind}${textClassName ? ` ${textClassName}` : ""}`}>{renderParagraphs()}</div>
-    <div ref={measurementRef} className={`text-content ${kind} text-measure${textClassName ? ` ${textClassName}` : ""}`} aria-hidden="true">{renderParagraphs()}</div>
-    {canExpand && <button
-      type="button"
-      className={`text-expand-button ${kind}-expand-button`}
-      aria-label={expanded ? `收起完整${textLabel}` : `展开完整${textLabel}`}
-      aria-expanded={expanded}
-      onClick={toggleExpanded}
+  return (
+    <div
+      className={cn(
+        "text-expandable",
+        `${kind}-expandable`,
+        expanded && "is-expanded",
+        overflowing && "is-overflowing",
+      )}
     >
-      <Icon name="chevron" />
-    </button>}
-  </div>;
+      <div
+        ref={textRef}
+        className={cn(
+          "text-content select-text text-foreground",
+          kind,
+          textClassName,
+        )}
+        style={fontStyle}
+      >
+        {renderParagraphs()}
+      </div>
+      <div
+        ref={measurementRef}
+        className={cn("text-content text-measure", kind, textClassName)}
+        style={fontStyle}
+        aria-hidden="true"
+      >
+        {renderParagraphs()}
+      </div>
+      {canExpand && (
+        <button
+          type="button"
+          className={cn(
+            "text-expand-button relative z-10 mt-1 inline-flex h-5 w-full items-center justify-center rounded-[5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+            `${kind}-expand-button`,
+          )}
+          aria-label={expanded ? `收起完整${textLabel}` : `展开完整${textLabel}`}
+          aria-expanded={expanded}
+          onClick={toggleExpanded}
+        >
+          <ChevronDown
+            className={cn("size-3.5 transition-transform duration-150", expanded && "rotate-180")}
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function QuickTranslateIcon() {
-  return <svg className="quick-translate-icon" viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M5.25 5.5h9.1a3 3 0 0 1 3 3v3.9a3 3 0 0 1-3 3H9.7l-3.55 2.9v-2.95a3 3 0 0 1-1.9-2.8V8.5a3 3 0 0 1 3-3Z" />
-    <path d="M7.45 9.15h4.55M9.72 7.85v2.6M7.45 11.65h3.05" />
-    <path className="quick-translate-spark" d="m18.1 3.15.62 1.82 1.83.62-1.83.62-.62 1.83-.62-1.83-1.83-.62 1.83-.62.62-1.82Z" />
-  </svg>;
+  return <Sparkles className="quick-translate-icon size-[15px]" strokeWidth={1.5} aria-hidden="true" />;
 }
 
 export function ReturnToFloatIcon() {
-  return <svg className="quick-translate-icon" viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M12.75 5.25h5.5a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2h-5.5" />
-    <path d="m10.5 8.5-3.5 3.5 3.5 3.5M7.25 12h9" />
-    <path d="M4 5.25v13.5" />
-  </svg>;
+  return <ArrowLeftFromLine className="quick-translate-icon size-[15px]" strokeWidth={1.5} aria-hidden="true" />;
 }
 
 export function SearchIcon({ className = "provider-search-icon" }: { className?: string }) {
-  return <svg className={className} viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4.5 4.5" /></svg>;
+  return <Search className={cn("size-3.5 shrink-0 text-muted-foreground", className)} strokeWidth={1.5} aria-hidden="true" />;
 }
 
 export function ModelAddIcon() {
-  return <svg className="model-toolbar-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>;
+  return <Plus className="model-toolbar-icon size-3.5" strokeWidth={1.5} aria-hidden="true" />;
 }
 
 export function ModelRefreshIcon() {
-  return <svg className="model-toolbar-icon model-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0 1.1 4.6" /><path d="M20 5v6h-6" /></svg>;
+  return <RotateCw className="model-toolbar-icon model-refresh-icon size-3.5" strokeWidth={1.5} aria-hidden="true" />;
 }
 
 export function DeleteIcon() {
-  return <svg className="provider-context-menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9 7V4.5h6V7M7 7l.7 12h8.6L17 7M10 10.5v5M14 10.5v5" /></svg>;
+  return <Trash2 className="provider-context-menu-icon size-3.5" strokeWidth={1.5} aria-hidden="true" />;
 }
 
-export function AvailableModelsDialog({ provider, models, selectedModels, isLoading, fetchError, closeButtonRef, restoreFocusRef, onToggle, onClose, onRetry }: {
+export function AvailableModelsDialog({
+  provider,
+  models,
+  selectedModels,
+  isLoading,
+  fetchError,
+  closeButtonRef,
+  restoreFocusRef,
+  onToggle,
+  onClose,
+  onRetry,
+}: {
   provider: SettingsProvider;
   models: string[];
   selectedModels: string[];
@@ -366,57 +768,157 @@ export function AvailableModelsDialog({ provider, models, selectedModels, isLoad
 }) {
   useDialogLifecycle(true, onClose, closeButtonRef, restoreFocusRef);
 
-  return <>
-    <button type="button" className="model-dialog-backdrop" aria-label="关闭可用模型窗口" onClick={onClose} />
-    <div className="model-dialog-card" role="dialog" aria-modal="true" aria-label={`${provider.vendor} 可用模型`}>
-      <header className="model-dialog-header">
-        <div className="model-dialog-heading">
-          <h2>{provider.vendor}模型</h2>
-        </div>
-        <button ref={closeButtonRef} type="button" className="model-dialog-close" onClick={onClose} aria-label="关闭可用模型" title="关闭"><Icon name="close" /></button>
-      </header>
+  return (
+    <Dialog open modal={false} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
+      <DialogContent
+        className="model-dialog-card max-w-[min(540px,calc(100vw-32px))]"
+        aria-label={`${provider.vendor} 可用模型`}
+        backdropLabel="关闭可用模型窗口"
+        onBackdropClick={onClose}
+      >
+        <DialogHeader>
+          <div className="model-dialog-heading">
+            <DialogTitle asChild>
+              <h2>{provider.vendor}模型</h2>
+            </DialogTitle>
+          </div>
+          <Button
+            ref={closeButtonRef}
+            variant="ghost"
+            size="icon"
+            className="model-dialog-close"
+            onClick={onClose}
+            aria-label="关闭可用模型"
+            title="关闭"
+          >
+            <Icon name="close" />
+          </Button>
+        </DialogHeader>
 
-      {isLoading
-        ? <div className="model-dialog-loading" role="status" aria-live="polite" aria-label={`正在获取 ${provider.vendor} 模型`}><span className="model-dialog-spinner" aria-hidden="true" /><strong>正在获取模型</strong><p>正在连接 {provider.vendor}，请稍候…</p></div>
-        : fetchError
-          ? <div className="model-dialog-empty model-dialog-error" role="alert"><span aria-hidden="true">!</span><strong>获取模型失败</strong><p>{fetchError}</p><button type="button" onClick={onRetry}>重新获取</button></div>
-          : models.length > 0
-            ? <div className="model-dialog-list" role="list" aria-label={`${provider.vendor} 可用模型列表`}>
-              {models.map((model) => {
-                const added = selectedModels.includes(model);
-                return <div className="model-dialog-option" role="listitem" key={model}>
-                  <ProviderIcon provider={provider} />
-                  <strong>{model}</strong>
-                  <button type="button" className={`model-dialog-action${added ? " is-remove" : ""}`} onClick={() => onToggle(model)} aria-label={added ? `移除模型 ${model}` : `添加模型 ${model}`} title={added ? "移除模型" : "添加模型"}>{added ? "−" : "+"}</button>
-                </div>;
-              })}
-            </div>
-            : <div className="model-dialog-empty"><span aria-hidden="true"><ModelRefreshIcon /></span><strong>没有获取到可用模型</strong><p>请检查接口地址或稍后重新获取。</p></div>}
+        {isLoading ? (
+          <div
+            className="model-dialog-loading flex flex-col items-center justify-center gap-2 px-6 py-10 text-center"
+            role="status"
+            aria-live="polite"
+            aria-label={`正在获取 ${provider.vendor} 模型`}
+          >
+            <Loader2 className="size-5 animate-spin text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+            <strong className="text-[13px] font-medium text-foreground">正在获取模型</strong>
+            <p className="text-xs text-muted-foreground">正在连接 {provider.vendor}，请稍候…</p>
+          </div>
+        ) : fetchError ? (
+          <div
+            className="model-dialog-empty model-dialog-error flex flex-col items-center justify-center gap-2 px-6 py-9 text-center"
+            role="alert"
+          >
+            <span className="inline-grid size-8 place-items-center rounded-full bg-destructive/10 text-destructive" aria-hidden="true">
+              <CircleAlert className="size-4" strokeWidth={1.5} />
+            </span>
+            <strong className="text-[13px] font-medium text-foreground">获取模型失败</strong>
+            <p className="max-w-[340px] text-xs leading-relaxed text-muted-foreground">{fetchError}</p>
+            <Button variant="outline" size="sm" onClick={onRetry} className="mt-1">
+              重新获取
+            </Button>
+          </div>
+        ) : models.length > 0 ? (
+          <div
+            className="model-dialog-list grid max-h-[min(520px,calc(82vh-124px))] gap-1.5 overflow-y-auto p-3.5"
+            role="list"
+            aria-label={`${provider.vendor} 可用模型列表`}
+          >
+            {models.map((model) => {
+              const added = selectedModels.includes(model);
+              return (
+                <div
+                  className="model-dialog-option flex items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2 transition-colors hover:bg-accent/60"
+                  role="listitem"
+                  key={model}
+                >
+                  <ProviderIcon provider={provider} size="xs" />
+                  <strong className="min-w-0 flex-1 truncate text-[13px] font-normal text-foreground">
+                    {model}
+                  </strong>
+                  <Button
+                    variant={added ? "secondary" : "outline"}
+                    size="icon-sm"
+                    className={cn("model-dialog-action", added && "is-remove hover:bg-destructive/10 hover:text-destructive")}
+                    onClick={() => onToggle(model)}
+                    aria-label={added ? `移除模型 ${model}` : `添加模型 ${model}`}
+                    title={added ? "移除模型" : "添加模型"}
+                  >
+                    {added ? <Minus className="size-3.5" strokeWidth={1.6} /> : <Plus className="size-3.5" strokeWidth={1.6} />}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="model-dialog-empty flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+            <span className="inline-grid size-8 place-items-center rounded-full bg-muted text-muted-foreground" aria-hidden="true">
+              <ModelRefreshIcon />
+            </span>
+            <strong className="text-[13px] font-medium text-foreground">没有获取到可用模型</strong>
+            <p className="text-xs text-muted-foreground">请检查接口地址或稍后重新获取。</p>
+          </div>
+        )}
 
-      <footer className="model-dialog-footer"><button type="button" onClick={onClose}>{isLoading ? "隐藏" : "完成"}</button></footer>
-    </div>
-  </>;
+        <DialogFooter>
+          <Button size="sm" onClick={onClose}>
+            {isLoading ? "隐藏" : "完成"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 export function SettingsNavIcon({ name }: { name: "preferences" | "providers" | "shortcuts" | "proxy" | "about" }) {
-  const paths = {
-    preferences: <><path d="M4 6h16M4 12h16M4 18h16" /><circle cx="9" cy="6" r="1.7" /><circle cx="15" cy="12" r="1.7" /><circle cx="11" cy="18" r="1.7" /></>,
-    providers: <><rect x="4" y="4" width="7" height="7" rx="1.2" /><rect x="13" y="13" width="7" height="7" rx="1.2" /><path d="M11 7.5h2M16.5 11v2" /></>,
-    shortcuts: <><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 15h10" /></>,
-    proxy: <><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="m8.3 10.9 7.4-3.8M8.3 13.1l7.4 3.8" /></>,
-    about: <><circle cx="12" cy="12" r="8.5" /><path d="M12 10v6M12 7.5v.01" /></>,
-  };
-  return <svg className="settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true">{paths[name]}</svg>;
+  const cls = "settings-nav-icon size-[15px] shrink-0";
+  if (name === "preferences") return <SlidersHorizontal className={cls} strokeWidth={1.5} aria-hidden="true" />;
+  if (name === "providers") return <Cpu className={cls} strokeWidth={1.5} aria-hidden="true" />;
+  if (name === "shortcuts") return <Keyboard className={cls} strokeWidth={1.5} aria-hidden="true" />;
+  if (name === "proxy") return <Network className={cls} strokeWidth={1.5} aria-hidden="true" />;
+  return <Info className={cls} strokeWidth={1.5} aria-hidden="true" />;
+}
+
+export function BrandMark({
+  className = "app-icon size-[18px] shrink-0",
+  ariaLabel,
+}: {
+  className?: string;
+  ariaLabel?: string;
+}) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 64 64"
+      fill="none"
+      role={ariaLabel ? "img" : undefined}
+      aria-label={ariaLabel}
+      aria-hidden={ariaLabel ? undefined : true}
+    >
+      <g stroke="currentColor" strokeWidth="4.9" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M22.5 12.0 V17.2" />
+        <path d="M10.2 18.0 H34.8" />
+        <path d="M29.8 18.0 C27.8 27.2 21.8 34.4 11.4 39.2" />
+        <path d="M16.2 23.6 C19.8 29.8 25.2 34.8 32.2 38.0" />
+      </g>
+      <g stroke="currentColor" strokeOpacity="0.52" strokeWidth="4.9" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M34.8 52.2 L43.8 29.4 L52.8 52.2" />
+        <path d="M38.0 45.0 H49.6" />
+      </g>
+    </svg>
+  );
 }
 
 export function AboutIcon({ name }: { name: "version" | "github" | "issues" }) {
   if (name === "github") {
-    return <svg className="about-icon about-icon-github" viewBox="0 0 24 24" aria-hidden="true"><path d={GITHUB_ICON_PATH} /></svg>;
+    return (
+      <svg className="about-icon about-icon-github size-[15px] fill-current" viewBox="0 0 24 24" aria-hidden="true">
+        <path d={GITHUB_ICON_PATH} />
+      </svg>
+    );
   }
-  const paths: Record<Exclude<typeof name, "github">, React.ReactNode> = {
-    version: <><path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5" /><path d="M20.5 5v7h-7" /></>,
-    issues: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5v5.5M12 16.5v.01" /></>,
-  };
-  return <svg className="about-icon" viewBox="0 0 24 24" aria-hidden="true">{paths[name]}</svg>;
+  if (name === "version") return <History className="about-icon size-[15px]" strokeWidth={1.5} aria-hidden="true" />;
+  return <CircleAlert className="about-icon size-[15px]" strokeWidth={1.5} aria-hidden="true" />;
 }
-

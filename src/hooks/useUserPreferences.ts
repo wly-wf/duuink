@@ -1,4 +1,3 @@
-import { loadSystemFont, validFontId } from "../lib/systemFonts";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -6,7 +5,6 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { isCustomProvider, type ProviderId } from "../lib/providerTypes";
 
 export type ThemeMode = "light" | "dark" | "system";
-export type AccentColor = "blue" | "purple" | "green" | "orange" | "rose";
 export type ProxyMode = "system" | "disabled" | "custom";
 export type ProxyType = "http" | "https" | "socks4" | "socks5";
 export type TranslationDirection = "auto" | "zh" | "en";
@@ -18,11 +16,8 @@ type UserPreferences = {
   quickTranslateProvider: ProviderId | null;
   quickTranslateModel: string | null;
   themeMode: ThemeMode;
-  accentColor: AccentColor;
   sourceFontSize: number;
   translationFontSize: number;
-  sourceFont: string | null;
-  translationFont: string | null;
   selectionShortcut: string;
   screenshotShortcut: string;
   quickTranslateShortcut: string;
@@ -43,11 +38,8 @@ const DEFAULT_USER_PREFERENCES: UserPreferences = {
   quickTranslateProvider: null,
   quickTranslateModel: null,
   themeMode: "system",
-  accentColor: "blue",
   sourceFontSize: 14,
   translationFontSize: 16,
-  sourceFont: null,
-  translationFont: null,
   selectionShortcut: "Alt+T",
   screenshotShortcut: "Alt+O",
   quickTranslateShortcut: "Alt+Q",
@@ -65,12 +57,16 @@ const DEFAULT_USER_PREFERENCES: UserPreferences = {
 function initialUserPreferences() {
   if (typeof window === "undefined") return DEFAULT_USER_PREFERENCES;
   try {
-    const stored = JSON.parse(window.localStorage.getItem("duuink-appearance") ?? window.localStorage.getItem("ai-translate-appearance") ?? "null") as Partial<UserPreferences> | null;
+    const stored = JSON.parse(
+      window.localStorage.getItem("duuink-appearance")
+        ?? window.localStorage.getItem("ai-translate-appearance")
+        ?? "null",
+    ) as Partial<UserPreferences> | null;
     if (!stored) return DEFAULT_USER_PREFERENCES;
     return normalizePreferences({
-      themeMode: stored.themeMode, accentColor: stored.accentColor,
-      sourceFontSize: stored.sourceFontSize, translationFontSize: stored.translationFontSize,
-      sourceFont: stored.sourceFont, translationFont: stored.translationFont,
+      themeMode: stored.themeMode,
+      sourceFontSize: stored.sourceFontSize,
+      translationFontSize: stored.translationFontSize,
     }, DEFAULT_USER_PREFERENCES);
   } catch {
     return DEFAULT_USER_PREFERENCES;
@@ -79,10 +75,8 @@ function initialUserPreferences() {
 
 function appearanceMatches(a: UserPreferences, b: UserPreferences) {
   return a.themeMode === b.themeMode
-    && a.accentColor === b.accentColor
     && a.sourceFontSize === b.sourceFontSize
-    && a.translationFontSize === b.translationFontSize
-    && a.sourceFont === b.sourceFont && a.translationFont === b.translationFont;
+    && a.translationFontSize === b.translationFontSize;
 }
 export const isTauriDesktop = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -101,8 +95,9 @@ function normalizePreferences(stored: unknown, base: UserPreferences): UserPrefe
   const enums: Partial<Record<keyof UserPreferences, readonly string[]>> = {
     translationDirection: ["auto", "zh", "en"],
     defaultOcrEngine: ["wechat", "rapidocr"],
-    themeMode: ["light", "dark", "system"], accentColor: ["blue", "purple", "green", "orange", "rose"],
-    proxyMode: ["system", "disabled", "custom"], proxyType: ["http", "https", "socks4", "socks5"],
+    themeMode: ["light", "dark", "system"],
+    proxyMode: ["system", "disabled", "custom"],
+    proxyType: ["http", "https", "socks4", "socks5"],
   };
   for (const [name, value] of Object.entries(stored)) {
     if (!Object.prototype.hasOwnProperty.call(DEFAULT_USER_PREFERENCES, name)) continue;
@@ -112,19 +107,19 @@ function normalizePreferences(stored: unknown, base: UserPreferences): UserPrefe
       if (typeof value === "number" && Number.isFinite(value)) next[key] = clampFontSize(value, FONT_SIZE_LIMITS);
       continue;
     }
-    if (key === "sourceFont" || key === "translationFont") {
-      if (value === null || validFontId(value)) next[key] = value;
-      else if (typeof value === "string" && /^[0-9a-f]{16}$/.test(value)) next[key] = null;
-      continue;
-    }
     if (key === "providerOrder") {
       if (Array.isArray(value) && value.every((id) => typeof id === "string")) next.providerOrder = [...new Set<string>(value)];
       continue;
     }
-    if (key === "quickTranslateProvider") valid = value === null || (typeof value === "string" && (DEFAULT_USER_PREFERENCES.providerOrder.includes(value) || isCustomProvider(value)));
-    else if (key === "quickTranslateModel") valid = value === null || (typeof value === "string" && value.trim().length > 0);
-    else if (enums[key]) valid = typeof value === "string" && enums[key]!.includes(value);
-    else valid = typeof value === typeof DEFAULT_USER_PREFERENCES[key];
+    if (key === "quickTranslateProvider") {
+      valid = value === null || (typeof value === "string" && (DEFAULT_USER_PREFERENCES.providerOrder.includes(value) || isCustomProvider(value)));
+    } else if (key === "quickTranslateModel") {
+      valid = value === null || (typeof value === "string" && value.trim().length > 0);
+    } else if (enums[key]) {
+      valid = typeof value === "string" && enums[key]!.includes(value);
+    } else {
+      valid = typeof value === typeof DEFAULT_USER_PREFERENCES[key];
+    }
     if (valid) next[key] = value as never;
   }
   return next;
@@ -137,9 +132,61 @@ export async function nativeInvoke<T>(command: string, args?: Record<string, unk
   return invoke<T>(command, args);
 }
 
+let themeSwitchVersion = 0;
+
+function applyThemeToDocument(
+  root: HTMLElement,
+  resolvedTheme: "light" | "dark",
+  themeMode: ThemeMode,
+) {
+  const previousTheme = root.dataset.theme;
+  const themeChanged = Boolean(previousTheme && previousTheme !== resolvedTheme);
+  root.dataset.themeMode = themeMode;
+
+  if (!themeChanged) {
+    root.dataset.theme = resolvedTheme;
+    root.style.colorScheme = resolvedTheme;
+    return;
+  }
+
+  const version = ++themeSwitchVersion;
+  const commitTheme = () => {
+    root.dataset.themeSwitching = "true";
+    root.dataset.theme = resolvedTheme;
+    root.style.colorScheme = resolvedTheme;
+    // Flush styles synchronously so every control settles in one frame
+    // before transitions are restored or a view-transition snapshot is taken.
+    void window.getComputedStyle(root).color;
+    void root.offsetHeight;
+  };
+  const clearSwitching = () => {
+    if (themeSwitchVersion === version) {
+      delete root.dataset.themeSwitching;
+    }
+  };
+
+  const reduceMotion = typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const startViewTransition = (document as Document & {
+    startViewTransition?: (update: () => void) => { finished: Promise<unknown> };
+  }).startViewTransition;
+
+  if (!reduceMotion && typeof startViewTransition === "function") {
+    try {
+      const transition = startViewTransition.call(document, commitTheme);
+      void transition.finished.catch(() => undefined).finally(clearSwitching);
+      return;
+    } catch {
+      // Fall back to atomic synchronous swap if a view transition cannot start.
+    }
+  }
+
+  commitTheme();
+  window.requestAnimationFrame(clearSwitching);
+}
+
 export function useUserPreferences() {
   const [preferences, setPreferences] = useState<UserPreferences>(initialUserPreferences);
-  const [fontError, setFontError] = useState("");
   const [preferencesError, setPreferencesError] = useState("");
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
   const saveErrors = useRef(new Map<keyof UserPreferences, string>());
@@ -147,6 +194,7 @@ export function useUserPreferences() {
   const confirmedPreferences = useRef(preferences);
   const preferenceVersions = useRef<Partial<Record<keyof UserPreferences, number>>>({});
   const deferredPreferences = useRef(new Map<keyof UserPreferences, { timer: number; commit: () => void }>());
+  const lastNativeAppearance = useRef<string | null>(null);
 
   function acceptStoredPreferences(stored: unknown) {
     const confirmed = normalizePreferences(stored, confirmedPreferences.current);
@@ -194,68 +242,72 @@ export function useUserPreferences() {
   }, []);
 
   useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== "duuink-appearance" || !event.newValue) return;
+      try {
+        const parsed = JSON.parse(event.newValue) as Partial<UserPreferences> | null;
+        if (!parsed) return;
+        acceptStoredPreferences({
+          themeMode: parsed.themeMode,
+          sourceFontSize: parsed.sourceFontSize,
+          translationFontSize: parsed.translationFontSize,
+        });
+      } catch {
+        // Ignore malformed storage entries.
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  useEffect(() => {
     const root = document.documentElement;
     const systemTheme = typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-color-scheme: dark)")
       : null;
-    const applyAppearance = () => {
+    const applyTheme = () => {
       const resolvedTheme = preferences.themeMode === "system"
         ? (systemTheme?.matches ? "dark" : "light")
         : preferences.themeMode;
-      root.dataset.theme = resolvedTheme;
-      root.dataset.themeMode = preferences.themeMode;
-      root.dataset.accent = preferences.accentColor;
-      root.style.setProperty("--source-font-size", `${preferences.sourceFontSize}px`);
-      root.style.setProperty("--translation-font-size", `${preferences.translationFontSize}px`);
-      root.style.colorScheme = resolvedTheme;
-      if (isTauriDesktop() && getCurrentWebviewWindow().label !== "selection-float") {
+      applyThemeToDocument(root, resolvedTheme, preferences.themeMode);
+      const nativeKey = `${resolvedTheme}:${preferences.themeMode === "system"}`;
+      if (
+        lastNativeAppearance.current !== nativeKey
+        && isTauriDesktop()
+        && getCurrentWebviewWindow().label !== "selection-float"
+      ) {
+        lastNativeAppearance.current = nativeKey;
         void nativeInvoke<void>("set_window_appearance", {
           dark: resolvedTheme === "dark",
           followSystem: preferences.themeMode === "system",
         }).catch(() => undefined);
       }
-      try {
-        window.localStorage.removeItem("ai-translate-appearance");
-        window.localStorage.setItem("duuink-appearance", JSON.stringify({
-          themeMode: preferences.themeMode,
-          accentColor: preferences.accentColor,
-          sourceFontSize: preferences.sourceFontSize,
-          translationFontSize: preferences.translationFontSize,
-          sourceFont: preferences.sourceFont,
-          translationFont: preferences.translationFont,
-        }));
-      } catch {
-        // WebView storage can be unavailable during shutdown; preferences are
-        // still persisted by the native settings store.
-      }
     };
-    applyAppearance();
-    if (preferences.themeMode === "system") systemTheme?.addEventListener("change", applyAppearance);
-    return () => systemTheme?.removeEventListener("change", applyAppearance);
-  }, [preferences.themeMode, preferences.accentColor, preferences.sourceFontSize, preferences.translationFontSize, preferences.sourceFont, preferences.translationFont]);
+    applyTheme();
+    if (preferences.themeMode === "system") systemTheme?.addEventListener("change", applyTheme);
+    return () => systemTheme?.removeEventListener("change", applyTheme);
+  }, [preferences.themeMode]);
 
   useEffect(() => {
-    let cancelled = false;
-    setFontError("");
-    const applyFont = async (kind: "source" | "translation", id: string | null) => {
-      const property = `--${kind}-custom-font`;
-      document.documentElement.style.removeProperty(property);
-      window.dispatchEvent(new Event("translation-fonts-changed"));
-      if (!id || !isTauriDesktop()) return;
-      try {
-        const family = await loadSystemFont(id);
-        if (!cancelled) {
-          document.documentElement.style.setProperty(property, family);
-          window.dispatchEvent(new Event("translation-fonts-changed"));
-        }
-      } catch {
-        if (!cancelled) setFontError("所选字体加载失败，已使用默认字体；请重新选择系统字体或默认字体。");
-      }
-    };
-    void applyFont("source", preferences.sourceFont);
-    void applyFont("translation", preferences.translationFont);
-    return () => { cancelled = true; };
-  }, [preferences.sourceFont, preferences.translationFont]);
+    const root = document.documentElement;
+    root.style.setProperty("--source-font-size", `${preferences.sourceFontSize}px`);
+    root.style.setProperty("--translation-font-size", `${preferences.translationFontSize}px`);
+    window.dispatchEvent(new Event("translation-fonts-changed"));
+  }, [preferences.sourceFontSize, preferences.translationFontSize]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem("ai-translate-appearance");
+      window.localStorage.setItem("duuink-appearance", JSON.stringify({
+        themeMode: preferences.themeMode,
+        sourceFontSize: preferences.sourceFontSize,
+        translationFontSize: preferences.translationFontSize,
+      }));
+    } catch {
+      // WebView storage can be unavailable during shutdown; preferences are
+      // still persisted by the native settings store.
+    }
+  }, [preferences.themeMode, preferences.sourceFontSize, preferences.translationFontSize]);
 
   function flushPreferenceUpdates() {
     for (const { timer, commit } of deferredPreferences.current.values()) {
@@ -319,12 +371,8 @@ export function useUserPreferences() {
     quickTranslateProvider: preferences.quickTranslateProvider,
     quickTranslateModel: preferences.quickTranslateModel,
     themeMode: preferences.themeMode,
-    accentColor: preferences.accentColor,
     sourceFontSize: preferences.sourceFontSize,
     translationFontSize: preferences.translationFontSize,
-    sourceFont: preferences.sourceFont,
-    translationFont: preferences.translationFont,
-    fontError,
     selectionShortcut: preferences.selectionShortcut,
     screenshotShortcut: preferences.screenshotShortcut,
     quickTranslateShortcut: preferences.quickTranslateShortcut,
@@ -343,9 +391,6 @@ export function useUserPreferences() {
     setQuickTranslateProvider: (value: ProviderId | null) => updatePreference("quickTranslateProvider", value),
     setQuickTranslateModel: (value: string | null) => updatePreference("quickTranslateModel", value),
     setThemeMode: (value: ThemeMode) => updatePreference("themeMode", value),
-    setAccentColor: (value: AccentColor) => updatePreference("accentColor", value),
-    setSourceFont: (value: string | null) => updatePreference("sourceFont", value),
-    setTranslationFont: (value: string | null) => updatePreference("translationFont", value),
     setSourceFontSize: (value: number) => updatePreference("sourceFontSize", value),
     setTranslationFontSize: (value: number) => updatePreference("translationFontSize", value),
     setProxyMode: (value: ProxyMode) => updatePreference("proxyMode", value),
@@ -361,4 +406,3 @@ export function useUserPreferences() {
     preferencesError,
   };
 }
-
