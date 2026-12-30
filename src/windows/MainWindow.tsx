@@ -555,7 +555,7 @@ export function MainWindow() {
           >
           <div className="titlebar-start flex min-w-0 items-center">
             <BrandMark
-              className="app-icon size-[18px] shrink-0 text-foreground"
+              className="app-icon size-[18px] shrink-0 text-[#09090b] dark:text-foreground"
               ariaLabel="Duuink 翻译图标"
             />
           </div>

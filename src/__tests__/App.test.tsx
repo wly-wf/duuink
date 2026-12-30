@@ -109,21 +109,57 @@ describe("App", () => {
     expect(screen.getByLabelText("输入文本")).toBeInTheDocument();
   });
 
-  it("restarts the selection-float entrance animation for every native show event", () => {
-    render(<SelectionFloat />);
+  it("transitions the selection-float smoothly on show and hide without unmounting the button", () => {
+    vi.useFakeTimers();
+    try {
+      render(<SelectionFloat />);
 
-    const initialButton = screen.getByRole("button", { name: "翻译选中文本" });
-    expect(initialButton).toHaveClass("is-visible");
-    const showHandler = listenMock.mock.calls.find(([eventName]) => eventName === "selection-float:show")?.[1];
-    expect(showHandler).toBeTypeOf("function");
+      const button = screen.getByRole("button", { name: "翻译选中文本" });
+      expect(button).toHaveClass("is-hidden");
 
-    act(() => showHandler({ payload: { generation: 1 } }));
-    const firstAnimatedButton = screen.getByRole("button", { name: "翻译选中文本" });
-    expect(firstAnimatedButton).toHaveClass("is-visible");
-    expect(firstAnimatedButton).not.toBe(initialButton);
+      const showHandler = listenMock.mock.calls.find(([eventName]) => eventName === "selection-float:show")?.[1];
+      const hideHandler = listenMock.mock.calls.find(([eventName]) => eventName === "selection-float:hide")?.[1];
+      expect(showHandler).toBeTypeOf("function");
+      expect(hideHandler).toBeTypeOf("function");
 
-    act(() => showHandler({ payload: { generation: 2 } }));
-    expect(screen.getByRole("button", { name: "翻译选中文本" })).not.toBe(firstAnimatedButton);
+      act(() => showHandler({ payload: { generation: 1, seq: 1 } }));
+      expect(button).toHaveClass("is-preparing");
+
+      act(() => { vi.advanceTimersByTime(32); });
+      expect(button).toHaveClass("is-visible");
+      expect(screen.getByRole("button", { name: "翻译选中文本" })).toBe(button);
+
+      act(() => showHandler({ payload: { generation: 2, seq: 2 } }));
+      expect(button).toHaveClass("is-preparing");
+      expect(screen.getByRole("button", { name: "翻译选中文本" })).toBe(button);
+      act(() => { vi.advanceTimersByTime(32); });
+      expect(button).toHaveClass("is-visible");
+
+      act(() => hideHandler({ payload: { seq: 3, immediate: false } }));
+      expect(button).toHaveClass("is-exiting");
+      expect(invokeMock).not.toHaveBeenCalledWith("finish_selection_float_hide", expect.anything());
+
+      act(() => { vi.advanceTimersByTime(160); });
+      expect(button).toHaveClass("is-hidden");
+      expect(invokeMock).toHaveBeenCalledWith("finish_selection_float_hide", { seq: 3 });
+
+      invokeMock.mockClear();
+      act(() => showHandler({ payload: { generation: 3, seq: 4 } }));
+      act(() => { vi.advanceTimersByTime(32); });
+      expect(button).toHaveClass("is-visible");
+      act(() => hideHandler({ payload: { seq: 5, immediate: false } }));
+      expect(button).toHaveClass("is-exiting");
+      act(() => showHandler({ payload: { generation: 4, seq: 6 } }));
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(button).toHaveClass("is-visible");
+      expect(invokeMock).not.toHaveBeenCalledWith("finish_selection_float_hide", { seq: 5 });
+
+      act(() => hideHandler({ payload: { seq: 7, immediate: true } }));
+      expect(button).toHaveClass("is-hidden");
+      expect(invokeMock).not.toHaveBeenCalledWith("finish_selection_float_hide", { seq: 7 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("starts dragging only after the title bar is moved", async () => {
@@ -1265,7 +1301,9 @@ describe("App", () => {
   });
 
   it("invokes selection translation once while a request is pending", async () => {
-    invokeMock.mockReturnValue(new Promise(() => {}));
+    invokeMock.mockImplementation((command: string) =>
+      command === "translate_selection_float" ? new Promise(() => {}) : Promise.resolve({ visible: false, seq: 0 }),
+    );
     render(<SelectionFloat />);
     const button = screen.getByRole("button", { name: "翻译选中文本" });
 
@@ -1273,26 +1311,38 @@ describe("App", () => {
     fireEvent.click(button);
 
     await waitFor(() => expect(button).toBeDisabled());
-    expect(invokeMock).toHaveBeenCalledTimes(1);
-    expect(invokeMock).toHaveBeenCalledWith("translate_selection_float");
+    const translateCalls = invokeMock.mock.calls.filter(([cmd]) => cmd === "translate_selection_float");
+    expect(translateCalls).toHaveLength(1);
   });
 
   it("accepts another selected-text translation after a successful request", async () => {
-    invokeMock.mockResolvedValue(undefined);
+    invokeMock.mockImplementation((command: string) =>
+      command === "selection_float_ready" ? Promise.resolve({ visible: false, seq: 0 }) : Promise.resolve(undefined),
+    );
     render(<SelectionFloat />);
     const showHandler = listenMock.mock.calls.find(([eventName]) => eventName === "selection-float:show")?.[1];
 
     fireEvent.click(screen.getByRole("button", { name: "翻译选中文本" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "翻译选中文本" })).toBeDisabled());
 
-    act(() => showHandler({ payload: { generation: 2 } }));
+    act(() => showHandler({ payload: { generation: 2, seq: 2 } }));
     const secondButton = screen.getByRole("button", { name: "翻译选中文本" });
     expect(secondButton).toBeEnabled();
     fireEvent.click(secondButton);
 
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(2));
-    expect(invokeMock).toHaveBeenNthCalledWith(1, "translate_selection_float");
-    expect(invokeMock).toHaveBeenNthCalledWith(2, "translate_selection_float");
+    await waitFor(() => {
+      const translateCalls = invokeMock.mock.calls.filter(([cmd]) => cmd === "translate_selection_float");
+      expect(translateCalls).toHaveLength(2);
+    });
+  });
+
+  it("reconciles an early native show via selection_float_ready after listeners mount", async () => {
+    invokeMock.mockImplementation((command: string) =>
+      command === "selection_float_ready" ? Promise.resolve({ visible: true, seq: 4 }) : Promise.resolve(undefined),
+    );
+    render(<SelectionFloat />);
+    const button = screen.getByRole("button", { name: "翻译选中文本" });
+    await waitFor(() => expect(button).toHaveClass("is-visible"));
   });
 
   it("shows the known source text while the provider translation is pending", async () => {
@@ -1454,14 +1504,19 @@ describe("App", () => {
   });
 
   it("reenables selection translation when the native command reports an error", async () => {
-    invokeMock.mockRejectedValue(new Error("network failed"));
+    invokeMock.mockImplementation((command: string) =>
+      command === "translate_selection_float"
+        ? Promise.reject(new Error("network failed"))
+        : Promise.resolve({ visible: false, seq: 0 }),
+    );
     render(<SelectionFloat />);
     const button = screen.getByRole("button", { name: "翻译选中文本" });
 
     fireEvent.click(button);
 
     await waitFor(() => expect(button).toBeEnabled());
-    expect(invokeMock).toHaveBeenCalledTimes(1);
+    const translateCalls = invokeMock.mock.calls.filter(([cmd]) => cmd === "translate_selection_float");
+    expect(translateCalls).toHaveLength(1);
   });
 
   it("shows an expand arrow when the source is taller than its two-line preview", async () => {

@@ -9,6 +9,7 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::ScreenToClient,
         UI::{
+            HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::GetDoubleClickTime,
             WindowsAndMessaging::{
                 CallNextHookEx, GetAncestor, GetClientRect, GetMessageW, GetSystemMetrics,
@@ -362,28 +363,48 @@ fn point_is_inside_rectangle(point: POINT, rectangle: RECT) -> bool {
         && point.y < rectangle.bottom
 }
 
+fn float_window_scale_factor(float_window: HWND) -> f64 {
+    let dpi = unsafe { GetDpiForWindow(float_window) };
+    if dpi == 0 {
+        1.0
+    } else {
+        f64::from(dpi) / 96.0
+    }
+}
+
 fn clicked_float_at_event(float_window: HWND, point: POINT) -> bool {
-    if !unsafe { IsWindowVisible(float_window) }.as_bool() {
+    if !super::float_window::is_float_logically_visible()
+        || !unsafe { IsWindowVisible(float_window) }.as_bool()
+    {
         return false;
     }
     let mut rectangle = RECT::default();
     if unsafe { GetWindowRect(float_window, &mut rectangle) }.is_err() {
         return false;
     }
-    // The native window includes a small transparent buffer so the hover
-    // scale animation can grow without being clipped. Keep that buffer out
-    // of the actual floating-button hit target.
-    rectangle.left += crate::FLOAT_PADDING;
-    rectangle.top += crate::FLOAT_PADDING;
-    rectangle.right -= crate::FLOAT_PADDING;
-    rectangle.bottom -= crate::FLOAT_PADDING;
-    point_inside_round_rect(point, rectangle)
+    // The native window includes a small transparent buffer so shadows and
+    // hover scale animations never clip. Scale the buffer and corner radius
+    // into physical pixels to match GetWindowRect and hook screen coordinates.
+    let scale = float_window_scale_factor(float_window);
+    let physical_padding = super::float_window::physical_float_metric(
+        super::float_window::FLOAT_PADDING,
+        scale,
+    );
+    let physical_radius = super::float_window::physical_float_metric(
+        super::float_window::FLOAT_CORNER_RADIUS,
+        scale,
+    );
+    rectangle.left += physical_padding;
+    rectangle.top += physical_padding;
+    rectangle.right -= physical_padding;
+    rectangle.bottom -= physical_padding;
+    point_inside_round_rect_with_radius(point, rectangle, physical_radius)
 }
 
-fn point_inside_round_rect(point: POINT, rectangle: RECT) -> bool {
+fn point_inside_round_rect_with_radius(point: POINT, rectangle: RECT, corner_radius: i32) -> bool {
     let width = (rectangle.right - rectangle.left) as i64;
     let height = (rectangle.bottom - rectangle.top) as i64;
-    let radius = (crate::FLOAT_CORNER_RADIUS as i64).min(width / 2).min(height / 2);
+    let radius = (corner_radius as i64).min(width / 2).min(height / 2);
     if width <= 0 || height <= 0 {
         return false;
     }
@@ -403,6 +424,11 @@ fn point_inside_round_rect(point: POINT, rectangle: RECT) -> bool {
     } else {
         true
     }
+}
+
+#[cfg(test)]
+fn point_inside_round_rect(point: POINT, rectangle: RECT) -> bool {
+    point_inside_round_rect_with_radius(point, rectangle, super::float_window::FLOAT_CORNER_RADIUS)
 }
 
 fn reserve_callback<'a>(
@@ -613,6 +639,22 @@ mod tests {
         assert!(point_inside_round_rect(POINT { x: 22, y: 32 }, rectangle));
         assert!(!point_inside_round_rect(POINT { x: 10, y: 20 }, rectangle));
         assert!(!point_inside_round_rect(POINT { x: 33, y: 43 }, rectangle));
+    }
+
+    #[test]
+    fn point_hit_test_scales_corner_radius_for_hidpi_windows() {
+        // 40x40 physical button at 200% DPI (radius = 12 physical px)
+        let rectangle = windows::Win32::Foundation::RECT {
+            left: 100,
+            top: 200,
+            right: 140,
+            bottom: 240,
+        };
+        assert!(point_inside_round_rect_with_radius(POINT { x: 120, y: 220 }, rectangle, 12));
+        // Point (102, 202) is outside the 12px corner arc (dx=-10, dy=-10 => 200 > 144)
+        assert!(!point_inside_round_rect_with_radius(POINT { x: 102, y: 202 }, rectangle, 12));
+        // Point (106, 206) is inside the 12px corner arc (dx=-6, dy=-6 => 72 <= 144)
+        assert!(point_inside_round_rect_with_radius(POINT { x: 106, y: 206 }, rectangle, 12));
     }
 
     fn test_mouse_down(point: POINT, started_in_client_area: bool) -> MouseDown {

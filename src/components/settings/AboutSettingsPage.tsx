@@ -56,14 +56,12 @@ function LegalNotice({ text }: { text: string }) {
 export function AboutSettingsPage() {
   return (
     <div className="settings-page-view about-page mx-auto w-full max-w-[960px] space-y-6">
-      <header className="about-brand flex items-center gap-4 px-1 py-1">
-        <span className="inline-grid size-13 shrink-0 place-items-center rounded-2xl border border-border bg-card shadow-[var(--shadow-card)]">
-          <img
-            src={appIcon}
-            alt=""
-            className="size-8 object-contain"
-          />
-        </span>
+      <header className="about-brand flex items-center gap-3.5 px-1 py-1">
+        <img
+          src={appIcon}
+          alt=""
+          className="size-12 shrink-0 object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+        />
         <div className="min-w-0 grid gap-0.5">
           <h2 className="text-[17px] font-semibold tracking-tight text-foreground">Duuink</h2>
           <p className="text-xs text-muted-foreground">轻量、快速的 Windows 桌面翻译工具</p>

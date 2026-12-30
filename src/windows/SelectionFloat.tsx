@@ -1,7 +1,31 @@
 import "../styles/SelectionFloat.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { BrandGlyph } from "../components/BrandGlyph";
+
+type FloatPhase = "hidden" | "preparing" | "visible" | "exiting";
+
+interface ShowPayload {
+  generation?: number;
+  seq?: number;
+}
+
+interface HidePayload {
+  seq?: number;
+  immediate?: boolean;
+}
+
+interface VisibilitySnapshot {
+  visible: boolean;
+  seq: number;
+}
+
+const EXIT_DURATION_MS = 120;
+
+function prefersReducedMotion() {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+}
 
 function applyFloatThemeFromStorage() {
   try {
@@ -23,27 +47,125 @@ function applyFloatThemeFromStorage() {
 
 export function SelectionFloat() {
   const [translating, setTranslating] = useState(false);
-  const [appearanceCycle, setAppearanceCycle] = useState(0);
+  const [phase, setPhase] = useState<FloatPhase>("hidden");
+  const phaseRef = useRef<FloatPhase>("hidden");
+  const latestSeqRef = useRef<number>(0);
+  const rafRef = useRef<number | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+
+  function updatePhase(next: FloatPhase) {
+    phaseRef.current = next;
+    setPhase(next);
+  }
+
+  function clearScheduledMotion() {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }
+
+  function beginEntrance() {
+    clearScheduledMotion();
+    applyFloatThemeFromStorage();
+    setTranslating(false);
+
+    if (prefersReducedMotion()) {
+      updatePhase("visible");
+      return;
+    }
+
+    // Snap cleanly to the transparent starting pose without unmounting the
+    // DOM node (preserving the GPU compositor layer), then trigger the
+    // entrance animation on the next animation frame.
+    updatePhase("preparing");
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      updatePhase("visible");
+    });
+  }
 
   useEffect(() => {
+    let disposed = false;
     applyFloatThemeFromStorage();
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onThemeSync = () => applyFloatThemeFromStorage();
     window.addEventListener("storage", onThemeSync);
     media?.addEventListener("change", onThemeSync);
 
-    const showListener = listen<{ generation: number }>("selection-float:show", () => {
-      applyFloatThemeFromStorage();
-      setTranslating(false);
-      // Remount the animated layer for every selection, including when the
-      // native window is already visible and only moves to a new anchor.
-      setAppearanceCycle((cycle) => cycle + 1);
-    });
-    const hideListener = listen("selection-float:hide", () => {
-      setTranslating(false);
+    const showListener = listen<ShowPayload>("selection-float:show", (event) => {
+      const seq = event.payload?.seq;
+      if (typeof seq === "number") {
+        if (seq < latestSeqRef.current) return;
+        latestSeqRef.current = seq;
+      }
+      beginEntrance();
     });
 
+    const hideListener = listen<HidePayload | null | undefined>("selection-float:hide", (event) => {
+      const payload = event.payload ?? undefined;
+      const seq = typeof payload?.seq === "number" ? payload.seq : undefined;
+      if (seq !== undefined) {
+        if (seq < latestSeqRef.current) return;
+        latestSeqRef.current = seq;
+      }
+
+      clearScheduledMotion();
+      setTranslating(false);
+
+      const acknowledgeNativeHide = () => {
+        if (seq !== undefined) {
+          void invoke("finish_selection_float_hide", { seq }).catch(() => undefined);
+        }
+      };
+
+      if (payload?.immediate || prefersReducedMotion() || phaseRef.current === "hidden") {
+        updatePhase("hidden");
+        if (!payload?.immediate) {
+          acknowledgeNativeHide();
+        }
+        return;
+      }
+
+      updatePhase("exiting");
+      hideTimerRef.current = window.setTimeout(() => {
+        hideTimerRef.current = null;
+        updatePhase("hidden");
+        // Commit one fully-transparent frame before SW_HIDE so the GPU
+        // swapchain never holds a stale visible frame on the next reveal.
+        rafRef.current = window.requestAnimationFrame(() => {
+          rafRef.current = null;
+          acknowledgeNativeHide();
+        });
+      }, EXIT_DURATION_MS);
+    });
+
+    // If a selection occurred while this WebView was still mounting and
+    // registering listeners, reconcile immediately with the native visibility
+    // state so the first selection never stays invisible.
+    if ("__TAURI_INTERNALS__" in window) {
+      void Promise.all([showListener, hideListener]).then(() => {
+        if (disposed) return;
+        return invoke<VisibilitySnapshot>("selection_float_ready")
+          .then((snapshot) => {
+            if (disposed || !snapshot) return;
+            if (snapshot.seq < latestSeqRef.current) return;
+            latestSeqRef.current = snapshot.seq;
+            if (snapshot.visible && phaseRef.current === "hidden") {
+              beginEntrance();
+            }
+          })
+          .catch(() => undefined);
+      });
+    }
+
     return () => {
+      disposed = true;
+      clearScheduledMotion();
       window.removeEventListener("storage", onThemeSync);
       media?.removeEventListener("change", onThemeSync);
       void showListener.then((remove) => remove());
@@ -52,6 +174,7 @@ export function SelectionFloat() {
   }, []);
 
   async function translateSelection() {
+    if (translating || phaseRef.current === "exiting") return;
     setTranslating(true);
     try {
       await invoke("translate_selection_float");
@@ -62,27 +185,20 @@ export function SelectionFloat() {
 
   return (
     <button
-      key={appearanceCycle}
-      className="selection-float-button is-visible"
+      className={`selection-float-button is-${phase}`}
       type="button"
       aria-label="翻译选中文本"
       disabled={translating}
       onClick={() => void translateSelection()}
     >
       <span className="selection-float-pop" aria-hidden="true">
-        <span className="selection-float-pearl">
-          <svg className="selection-float-icon" viewBox="0 0 64 64" fill="none">
-            <g className="selection-float-wen" strokeWidth="5.0" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M22.5 12.0 V17.2" />
-              <path d="M10.2 18.0 H34.8" />
-              <path d="M29.8 18.0 C27.8 27.2 21.8 34.4 11.4 39.2" />
-              <path d="M16.2 23.6 C19.8 29.8 25.2 34.8 32.2 38.0" />
-            </g>
-            <g className="selection-float-a" strokeWidth="5.0" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M34.8 52.2 L43.8 29.4 L52.8 52.2" />
-              <path d="M38.0 45.0 H49.6" />
-            </g>
-          </svg>
+        <span className="selection-float-seal">
+          <BrandGlyph
+            className="selection-float-icon"
+            groupClassName="selection-float-glyph"
+            strokeWidth={5.6}
+          />
+          <span className="selection-float-ember" />
         </span>
       </span>
     </button>

@@ -1,37 +1,5 @@
-﻿<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
-  <defs>
-    <linearGradient id="paperBase" x1="256" y1="16" x2="256" y2="496" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="48%" stop-color="#FBFBFD"/>
-      <stop offset="86%" stop-color="#F1F1F5"/>
-      <stop offset="100%" stop-color="#E7E7EE"/>
-    </linearGradient>
-    <radialGradient id="topSheen" cx="256" cy="92" r="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
-      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="innerBevel" x1="256" y1="20" x2="256" y2="492" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1"/>
-      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.5"/>
-      <stop offset="85%" stop-color="#000000" stop-opacity="0.02"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.09"/>
-    </linearGradient>
-    <linearGradient id="outerEdge" x1="256" y1="16" x2="256" y2="496" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="rgba(20,20,28,0.14)"/>
-      <stop offset="100%" stop-color="rgba(20,20,28,0.26)"/>
-    </linearGradient>
-    <linearGradient id="inkWen" x1="180" y1="96" x2="180" y2="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#111115"/>
-      <stop offset="100%" stop-color="#202026"/>
-    </linearGradient>
-    <linearGradient id="inkA" x1="350" y1="236" x2="350" y2="420" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4B4B55"/>
-      <stop offset="100%" stop-color="#60606C"/>
-    </linearGradient>
-  </defs>
-
-  <!-- Continuous-curvature squircle (480x480 centered in 512x512 for crisp taskbar presence) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <!-- Clean pure-white continuous-curvature squircle (480x480 centered in 512x512) -->
   <path
     d="M256 16
        C386 16 437 16 466.5 45.5
@@ -42,34 +10,9 @@
        C16 437 16 386 16 256
        C16 126 16 75 45.5 45.5
        C75 16 126 16 256 16 Z"
-    fill="url(#paperBase)"
+    fill="#FFFFFF"
   />
-  <path
-    d="M256 16
-       C386 16 437 16 466.5 45.5
-       C496 75 496 126 496 256
-       C496 386 496 437 466.5 466.5
-       C437 496 386 496 256 496
-       C126 496 75 496 45.5 466.5
-       C16 437 16 386 16 256
-       C16 126 16 75 45.5 45.5
-       C75 16 126 16 256 16 Z"
-    fill="url(#topSheen)"
-  />
-  <path
-    d="M256 22
-       C383 22 433 22 461.5 50.5
-       C490 79 490 129 490 256
-       C490 383 490 433 461.5 461.5
-       C433 490 383 490 256 490
-       C129 490 79 490 50.5 461.5
-       C22 433 22 383 22 256
-       C22 129 22 79 50.5 50.5
-       C79 22 129 22 256 22 Z"
-    fill="none"
-    stroke="url(#innerBevel)"
-    stroke-width="6"
-  />
+  <!-- Subtle neutral hairline border for definition on light backgrounds -->
   <path
     d="M256 18
        C385 18 436 18 465 47
@@ -81,32 +24,18 @@
        C18 127 18 76 47 47
        C76 18 127 18 256 18 Z"
     fill="none"
-    stroke="url(#outerEdge)"
+    stroke="#000000"
+    stroke-opacity="0.10"
     stroke-width="4"
   />
 
-  <g transform="translate(52, 52) scale(0.796875)">
-        <g transform="translate(0, 1.5)" opacity="0.85">
-      <g stroke="#FFFFFF" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M180 100 V140" />
-        <path d="M88 148 H274" />
-        <path d="M238 148 C222 218 176 274 96 312" />
-        <path d="M132 192 C160 238 202 276 256 302" />
-      </g>
-      <g stroke="#FFFFFF" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M280 414 L350 238 L420 414" />
-        <path d="M304 358 H396" />
-      </g>
-    </g>
-    <g stroke="url(#inkWen)" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M180 100 V140" />
-      <path d="M88 148 H274" />
-      <path d="M238 148 C222 218 176 274 96 312" />
-      <path d="M132 192 C160 238 202 276 256 302" />
-    </g>
-    <g stroke="url(#inkA)" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M280 414 L350 238 L420 414" />
-      <path d="M304 358 H396" />
-    </g>
+  <!-- Unified near-pure-black 文A glyph -->
+  <g transform="translate(43.91, 41.40) scale(0.835)" stroke="#09090B" stroke-width="39" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M180 100 V140" />
+    <path d="M88 148 H274" />
+    <path d="M238 148 C222 218 176 274 96 312" />
+    <path d="M132 192 C160 238 202 276 256 302" />
+    <path d="M280 414 L350 238 L420 414" />
+    <path d="M304 358 H396" />
   </g>
 </svg>

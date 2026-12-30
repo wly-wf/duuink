@@ -218,7 +218,7 @@ fn tray_opens_quick_translate_on_left_button_down() {
 fn float_position_uses_the_upper_right_of_the_selection_anchor() {
     assert_eq!(
         clamp_float_position(Anchor { x: 100, y: 100 }, 0, 0, 500, 500),
-        Anchor { x: 108, y: 52 },
+        Anchor { x: 107, y: 49 },
     );
 }
 
@@ -226,14 +226,14 @@ fn float_position_uses_the_upper_right_of_the_selection_anchor() {
 fn float_position_stays_inside_the_monitor_work_area() {
     assert_eq!(
         clamp_float_position(Anchor { x: 188, y: 4 }, 0, 0, 200, 100),
-        Anchor { x: 168, y: 0 },
+        Anchor { x: 174, y: 0 },
     );
 }
 
 #[test]
 fn float_native_size_respects_monitor_scale_factor() {
-    assert_eq!(physical_float_metric(FLOAT_SIZE, 1.0), 32);
-    assert_eq!(physical_float_metric(FLOAT_SIZE, 1.5), 48);
+    assert_eq!(physical_float_metric(FLOAT_SIZE, 1.0), 26);
+    assert_eq!(physical_float_metric(FLOAT_SIZE, 1.5), 39);
 }
 
 #[test]

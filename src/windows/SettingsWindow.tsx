@@ -82,7 +82,7 @@ const SettingsTopbar = memo(function SettingsTopbar({ onClose }: { onClose: () =
       }}
     >
       <div className="settings-brand flex min-w-0 items-center gap-2">
-        <BrandMark className="app-icon size-[18px] shrink-0 text-foreground opacity-90" ariaLabel="Duuink 图标" />
+        <BrandMark className="app-icon size-[18px] shrink-0 text-[#09090b] dark:text-foreground" ariaLabel="Duuink 图标" />
         <div className="min-w-0">
           <strong className="block truncate text-[13.5px] font-semibold tracking-tight text-foreground">Duuink</strong>
         </div>

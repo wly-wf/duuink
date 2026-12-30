@@ -1,0 +1,454 @@
+use serde::Serialize;
+use std::{
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+use super::state::Anchor;
+
+pub(crate) const FLOAT_BUTTON_SIZE: i32 = 20;
+pub(crate) const FLOAT_SIZE: i32 = FLOAT_BUTTON_SIZE + 6;
+pub(crate) const FLOAT_PADDING: i32 = (FLOAT_SIZE - FLOAT_BUTTON_SIZE) / 2;
+pub(crate) const FLOAT_ANCHOR_GAP: i32 = 10;
+pub(crate) const FLOAT_ANCHOR_VERTICAL_GAP: i32 = 28;
+pub(crate) const FLOAT_CORNER_RADIUS: i32 = 6;
+const FLOAT_REGION_CORNER_DIAMETER: i32 = (FLOAT_CORNER_RADIUS + FLOAT_PADDING) * 2;
+const FLOAT_HIDE_FALLBACK_MS: u64 = 190;
+const TRANSLATION_WINDOW_GAP: i32 = 12;
+
+static FLOAT_VISIBILITY_SEQ: AtomicU64 = AtomicU64::new(0);
+static FLOAT_LOGICAL_VISIBLE: AtomicBool = AtomicBool::new(false);
+static FLOAT_LAST_SCALE_MILLIS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FloatPlacement {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) width: u32,
+    pub(crate) scale_factor: f64,
+    pub(crate) work_x: i32,
+    pub(crate) work_y: i32,
+    pub(crate) work_width: u32,
+    pub(crate) work_height: u32,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FloatVisibilitySnapshot {
+    pub(crate) visible: bool,
+    pub(crate) seq: u64,
+}
+
+pub(crate) fn is_float_logically_visible() -> bool {
+    FLOAT_LOGICAL_VISIBLE.load(Ordering::SeqCst)
+}
+
+pub(crate) fn current_visibility_snapshot() -> FloatVisibilitySnapshot {
+    let seq = FLOAT_VISIBILITY_SEQ.load(Ordering::SeqCst);
+    let visible = FLOAT_LOGICAL_VISIBLE.load(Ordering::SeqCst);
+    FloatVisibilitySnapshot { visible, seq }
+}
+
+pub(crate) fn physical_float_metric(logical_pixels: i32, scale_factor: f64) -> i32 {
+    (f64::from(logical_pixels) * scale_factor).round().max(1.0) as i32
+}
+
+pub(crate) fn clamp_float_position_for_scale(
+    anchor: Anchor,
+    work_x: i32,
+    work_y: i32,
+    work_width: u32,
+    work_height: u32,
+    scale_factor: f64,
+) -> Anchor {
+    // Clamp the right and bottom bounds against the physical window size so
+    // HiDPI monitors (125%–200%) never clip the float button off-screen, while
+    // keeping the anchor offsets consistent with the user-tuned placement.
+    let physical_size = physical_float_metric(FLOAT_SIZE, scale_factor);
+    let max_x = (work_x + work_width as i32 - physical_size).max(work_x);
+    let max_y = (work_y + work_height as i32 - physical_size).max(work_y);
+    Anchor {
+        x: anchor
+            .x
+            .saturating_add(FLOAT_ANCHOR_GAP)
+            .saturating_sub(FLOAT_PADDING)
+            .clamp(work_x, max_x),
+        y: anchor
+            .y
+            .saturating_sub(FLOAT_ANCHOR_VERTICAL_GAP)
+            .saturating_sub(FLOAT_SIZE)
+            .saturating_add(FLOAT_PADDING)
+            .clamp(work_y, max_y),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn clamp_float_position(
+    anchor: Anchor,
+    work_x: i32,
+    work_y: i32,
+    work_width: u32,
+    work_height: u32,
+) -> Anchor {
+    clamp_float_position_for_scale(anchor, work_x, work_y, work_width, work_height, 1.0)
+}
+
+pub(crate) fn translation_window_position(
+    placement: FloatPlacement,
+    window_width: u32,
+    window_height: u32,
+) -> Anchor {
+    let work_right = placement.work_x + placement.work_width as i32;
+    let max_x = (work_right - window_width as i32).max(placement.work_x);
+    let max_y = (placement.work_y + placement.work_height as i32 - window_height as i32)
+        .max(placement.work_y);
+    let right_x = placement
+        .x
+        .saturating_add(placement.width as i32)
+        .saturating_add(TRANSLATION_WINDOW_GAP);
+    let left_x = placement
+        .x
+        .saturating_sub(window_width as i32)
+        .saturating_sub(TRANSLATION_WINDOW_GAP);
+    let x = if right_x.saturating_add(window_width as i32) <= work_right {
+        right_x
+    } else {
+        left_x
+    };
+    Anchor {
+        x: x.clamp(placement.work_x, max_x),
+        y: placement.y.clamp(placement.work_y, max_y),
+    }
+}
+
+pub(crate) fn shape_float_window_as_round_rect(
+    hwnd: windows::Win32::Foundation::HWND,
+    scale_factor: f64,
+) -> Result<(), String> {
+    use windows::Win32::{
+        Foundation::RECT,
+        Graphics::{
+            Dwm::{
+                DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+                DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
+                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+            },
+            Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn},
+        },
+        UI::WindowsAndMessaging::{
+            GetClientRect, GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE,
+            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, WINDOW_EX_STYLE,
+            WINDOW_STYLE, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
+            WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+        },
+    };
+
+    // Strip standard window frame bits and mark as a non-activating tool popup.
+    let mut style = WINDOW_STYLE(unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32);
+    style &= !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+    unsafe { SetWindowLongW(hwnd, GWL_STYLE, style.0 as i32) };
+
+    let mut ex_style = WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32);
+    ex_style |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    unsafe { SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style.0 as i32) };
+
+    // Disable Windows DWM show/hide transitions, non-client drop shadow, native
+    // corner rounding, and border tint so DWM never leaves a lingering ghost
+    // shadow on hide or double-animates on top of CSS motion on show.
+    let disable_transitions = 1i32;
+    let nc_policy = DWMNCRP_DISABLED;
+    let corner_preference = DWMWCP_DONOTROUND;
+    let border_color = DWMWA_COLOR_NONE;
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            std::ptr::from_ref(&disable_transitions).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            std::ptr::from_ref(&nc_policy).cast(),
+            std::mem::size_of_val(&nc_policy) as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            std::ptr::from_ref(&corner_preference).cast(),
+            std::mem::size_of_val(&corner_preference) as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            std::ptr::from_ref(&border_color).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            physical_float_metric(FLOAT_SIZE, scale_factor),
+            physical_float_metric(FLOAT_SIZE, scale_factor),
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
+        )
+    }
+    .map_err(|error| error.to_string())?;
+
+    let mut client = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut client) }.map_err(|error| error.to_string())?;
+
+    let region = unsafe {
+        CreateRoundRectRgn(
+            client.left,
+            client.top,
+            client.right,
+            client.bottom,
+            physical_float_metric(FLOAT_REGION_CORNER_DIAMETER, scale_factor),
+            physical_float_metric(FLOAT_REGION_CORNER_DIAMETER, scale_factor),
+        )
+    };
+    if region.is_invalid() {
+        return Err("Could not create the rounded selection-float region.".into());
+    }
+
+    if unsafe { SetWindowRgn(hwnd, Some(region), true) } == 0 {
+        let _ = unsafe { DeleteObject(HGDIOBJ(region.0)) };
+        return Err("Could not apply the rounded selection-float region.".into());
+    }
+
+    FLOAT_LAST_SCALE_MILLIS.store((scale_factor * 1000.0).round() as u64, Ordering::Relaxed);
+    Ok(())
+}
+
+pub(crate) fn handle_scale_factor_changed(window: &tauri::Window, scale_factor: f64) {
+    if let Ok(hwnd) = window.hwnd() {
+        if let Err(error) = shape_float_window_as_round_rect(hwnd, scale_factor) {
+            eprintln!("Could not reshape selection float after DPI change: {error}");
+        }
+    }
+}
+
+pub(crate) fn monitor_for_anchor(
+    window: &WebviewWindow,
+    anchor: &Anchor,
+) -> Result<tauri::Monitor, String> {
+    let monitors = window.available_monitors().map_err(|error| error.to_string())?;
+    if let Some(monitor) = monitors.iter().find(|monitor| {
+        let position = monitor.position();
+        let size = monitor.size();
+        anchor.x >= position.x
+            && anchor.x < position.x + size.width as i32
+            && anchor.y >= position.y
+            && anchor.y < position.y + size.height as i32
+    }) {
+        return Ok(monitor.clone());
+    }
+
+    window
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+        .or_else(|| monitors.into_iter().next())
+        .ok_or_else(|| "No monitor is available for the selection float.".to_string())
+}
+
+pub(crate) fn show_float(app: &AppHandle, anchor: Anchor, generation: u64) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    };
+
+    let window = app
+        .get_webview_window("selection-float")
+        .ok_or_else(|| "Selection float window is unavailable.".to_string())?;
+    let monitor = monitor_for_anchor(&window, &anchor)?;
+    let work_area = monitor.work_area();
+    let target_scale = monitor.scale_factor();
+    let position = clamp_float_position_for_scale(
+        anchor,
+        work_area.position.x,
+        work_area.position.y,
+        work_area.size.width,
+        work_area.size.height,
+        target_scale,
+    );
+
+    let seq = FLOAT_VISIBILITY_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    FLOAT_LOGICAL_VISIBLE.store(true, Ordering::SeqCst);
+
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let target_scale_millis = (target_scale * 1000.0).round() as u64;
+    if FLOAT_LAST_SCALE_MILLIS.load(Ordering::Relaxed) != target_scale_millis {
+        shape_float_window_as_round_rect(hwnd, target_scale)?;
+    }
+
+    // Atomically move, ensure topmost z-order, and reveal without activating.
+    // Because the WebView starts and ends every normal hide cycle at opacity 0,
+    // revealing the HWND introduces zero stale-frame flash.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            position.x,
+            position.y,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        )
+    }
+    .map_err(|error| error.to_string())?;
+    window
+        .emit(
+            "selection-float:show",
+            serde_json::json!({ "generation": generation, "seq": seq }),
+        )
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn finish_hide_float_native(app: &AppHandle, seq: u64) {
+    if FLOAT_VISIBILITY_SEQ.load(Ordering::SeqCst) != seq {
+        return;
+    }
+    let callback_app = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if FLOAT_VISIBILITY_SEQ.load(Ordering::SeqCst) != seq {
+            return;
+        }
+        let Some(window) = callback_app.get_webview_window("selection-float") else {
+            return;
+        };
+        if let Ok(hwnd) = window.hwnd() {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    hwnd,
+                    windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                );
+            }
+        }
+    });
+}
+
+pub(crate) fn hide_float(app: &AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("selection-float")
+        .ok_or_else(|| "Selection float window is unavailable.".to_string())?;
+    if !FLOAT_LOGICAL_VISIBLE.swap(false, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let seq = FLOAT_VISIBILITY_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    window
+        .emit(
+            "selection-float:hide",
+            serde_json::json!({ "seq": seq, "immediate": false }),
+        )
+        .map_err(|error| error.to_string())?;
+
+    // Guarantee native hide even if the WebView is throttled and misses its
+    // transition-end acknowledgement.
+    let fallback_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(FLOAT_HIDE_FALLBACK_MS)).await;
+        finish_hide_float_native(&fallback_app, seq);
+    });
+    Ok(())
+}
+
+pub(crate) async fn hide_float_immediately(app: &AppHandle) -> Result<(), String> {
+    let Some(window) = app.get_webview_window("selection-float") else {
+        return Ok(());
+    };
+    FLOAT_LOGICAL_VISIBLE.store(false, Ordering::SeqCst);
+    let seq = FLOAT_VISIBILITY_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = window.emit(
+        "selection-float:hide",
+        serde_json::json!({ "seq": seq, "immediate": true }),
+    );
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let capture_window = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let result = capture_window
+                .hwnd()
+                .map_err(|error| error.to_string())
+                .and_then(|hwnd| {
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                            hwnd,
+                            windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                        );
+                        let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+                    }
+                    Ok(())
+                });
+            let _ = sender.send(result);
+        })
+        .map_err(|error| error.to_string())?;
+    receiver.await.map_err(|error| error.to_string())?
+}
+
+pub(crate) fn capture_float_placement(app: &AppHandle) -> Result<FloatPlacement, String> {
+    let window = app
+        .get_webview_window("selection-float")
+        .ok_or_else(|| "Selection float window is unavailable.".to_string())?;
+    let position = window.outer_position().map_err(|error| error.to_string())?;
+    let size = window.outer_size().map_err(|error| error.to_string())?;
+    let scale_factor = window.scale_factor().map_err(|error| error.to_string())?;
+    let monitor = monitor_for_anchor(
+        &window,
+        &Anchor {
+            x: position.x,
+            y: position.y,
+        },
+    )?;
+    let work_area = monitor.work_area();
+
+    Ok(FloatPlacement {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        scale_factor,
+        work_x: work_area.position.x,
+        work_y: work_area.position.y,
+        work_width: work_area.size.width,
+        work_height: work_area.size.height,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_float_position_for_hidpi_keeps_physical_window_inside_right_edge() {
+        // At 200% DPI, FLOAT_SIZE (26) becomes 52 physical pixels.
+        let clamped = clamp_float_position_for_scale(
+            Anchor { x: 1900, y: 120 },
+            0,
+            0,
+            1920,
+            1080,
+            2.0,
+        );
+        assert_eq!(clamped.x, 1920 - 52);
+        assert_eq!(clamped.y, 120 - FLOAT_ANCHOR_VERTICAL_GAP - FLOAT_SIZE + FLOAT_PADDING);
+    }
+
+    #[test]
+    fn clamp_float_position_for_hidpi_keeps_physical_window_inside_bottom_edge() {
+        let clamped = clamp_float_position_for_scale(
+            Anchor { x: 300, y: 1120 },
+            0,
+            0,
+            1920,
+            1080,
+            1.5,
+        );
+        let physical_size = physical_float_metric(FLOAT_SIZE, 1.5);
+        assert_eq!(physical_size, 39);
+        assert_eq!(clamped.y, 1080 - physical_size);
+    }
+}

@@ -18,13 +18,29 @@ use desktop::{
         update_standard_window_appearance, window_uses_dark_theme,
     },
     shortcuts, single_instance,
+    tray::{
+        initialize_tray_icon, refresh_tray_auto_selection, sync_tray_icon_theme,
+    },
     window_layout::fit_resizable_window,
 };
+#[cfg(test)]
+use desktop::tray::{is_tray_primary_activation, tray_icon_image_for_taskbar};
 use ocr::{enhanced as enhanced_ocr, screenshot, wechat as wechat_ocr};
 use selection::{
+    float_window::{
+        capture_float_placement, current_visibility_snapshot, finish_hide_float_native,
+        handle_scale_factor_changed as handle_float_scale_factor_changed, hide_float,
+        hide_float_immediately, shape_float_window_as_round_rect, show_float,
+        translation_window_position, FloatPlacement, FloatVisibilitySnapshot, FLOAT_SIZE,
+    },
     mouse_hook,
-    state::{self as selection_state, Anchor, SelectionController, StateChange},
+    state::{self as selection_state, SelectionController, StateChange},
     windows::{self as windows_selection, capture_selection, CaptureOutcome},
+};
+#[cfg(test)]
+use selection::{
+    float_window::{clamp_float_position, physical_float_metric},
+    state::Anchor,
 };
 #[cfg(test)]
 use translation::direction::TranslationDirection;
@@ -46,22 +62,16 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    image::Image as TauriImage,
-    menu::{CheckMenuItemBuilder, Menu, MenuItemBuilder},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     window::Color,
     webview::PageLoadEvent,
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position, Size, Theme, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder,
 };
+#[cfg(test)]
+use tauri::tray::{MouseButton, MouseButtonState};
 
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 const THINKING_DISABLED: &str = "disabled";
-const FLOAT_BUTTON_SIZE: i32 = 28;
-const FLOAT_SIZE: i32 = FLOAT_BUTTON_SIZE + 4;
-pub(crate) const FLOAT_PADDING: i32 = (FLOAT_SIZE - FLOAT_BUTTON_SIZE) / 2;
-const FLOAT_ANCHOR_GAP: i32 = 10;
-const FLOAT_ANCHOR_VERTICAL_GAP: i32 = 18;
 const TRANSLATION_WINDOW_WIDTH: f64 = 460.0;
 const TRANSLATION_WINDOW_HEIGHT: f64 = 480.0;
 const TRANSLATION_WINDOW_MIN_WIDTH: f64 = 360.0;
@@ -74,7 +84,6 @@ const ADD_PROVIDER_WINDOW_WIDTH: f64 = 560.0;
 const ADD_PROVIDER_WINDOW_HEIGHT: f64 = 560.0;
 const ADD_PROVIDER_WINDOW_MIN_WIDTH: f64 = 460.0;
 const ADD_PROVIDER_WINDOW_MIN_HEIGHT: f64 = 460.0;
-pub(crate) const FLOAT_CORNER_RADIUS: i32 = 14;
 
 static NEXT_TRANSLATION_REQUEST_ID: AtomicU64 = AtomicU64::new(0);
 // 0 = unknown, 1 = normal, 2 = maximized. Kept lock-free so synchronous
@@ -85,70 +94,6 @@ static SETTINGS_LAST_MAXIMIZED: AtomicU8 = AtomicU8::new(0);
 pub(crate) fn wide_null(value: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     value.as_ref().encode_wide().chain(Some(0)).collect()
-}
-
-fn physical_float_metric(logical_pixels: i32, scale_factor: f64) -> i32 {
-    (f64::from(logical_pixels) * scale_factor).round().max(1.0) as i32
-}
-
-fn shape_float_window_as_round_rect(
-    hwnd: windows::Win32::Foundation::HWND,
-    scale_factor: f64,
-) -> Result<(), String> {
-    use windows::Win32::{
-        Foundation::RECT,
-        Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn},
-        UI::WindowsAndMessaging::{
-            GetClientRect, GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_STYLE,
-            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-            WINDOW_STYLE, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
-            WS_THICKFRAME,
-        },
-    };
-
-    // Tauri already requests an undecorated window, but some Windows/WebView2
-    // combinations restore the normal non-client frame when this tiny window
-    // is shown. Strip it again at the native handle so the only visible and
-    // clickable surface is the icon's rounded-rectangle region.
-    let mut style = WINDOW_STYLE(unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32);
-    style &= !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-    unsafe { SetWindowLongW(hwnd, GWL_STYLE, style.0 as i32) };
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            None,
-            0,
-            0,
-            physical_float_metric(FLOAT_SIZE, scale_factor),
-            physical_float_metric(FLOAT_SIZE, scale_factor),
-            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
-        )
-    }
-    .map_err(|error| error.to_string())?;
-
-    let mut client = RECT::default();
-    unsafe { GetClientRect(hwnd, &mut client) }.map_err(|error| error.to_string())?;
-
-    let region = unsafe {
-        CreateRoundRectRgn(
-            client.left,
-            client.top,
-            client.right,
-            client.bottom,
-            physical_float_metric(FLOAT_SIZE, scale_factor),
-            physical_float_metric(FLOAT_SIZE, scale_factor),
-        )
-    };
-    if region.is_invalid() {
-        return Err("Could not create the rounded selection-float region.".into());
-    }
-
-    if unsafe { SetWindowRgn(hwnd, Some(region), true) } == 0 {
-        let _ = unsafe { DeleteObject(HGDIOBJ(region.0)) };
-        return Err("Could not apply the rounded selection-float region.".into());
-    }
-
-    Ok(())
 }
 
 // MinGW links Muda's unused About-dialog object into the unit-test executable,
@@ -242,67 +187,6 @@ struct SettingsWindowState {
 struct TranslationError {
     request_id: u64,
     message: String,
-}
-
-fn clamp_float_position(
-    anchor: Anchor,
-    work_x: i32,
-    work_y: i32,
-    work_width: u32,
-    work_height: u32,
-) -> Anchor {
-    let max_x = (work_x + work_width as i32 - FLOAT_SIZE).max(work_x);
-    let max_y = (work_y + work_height as i32 - FLOAT_SIZE).max(work_y);
-    Anchor {
-        x: anchor
-            .x
-            .saturating_add(FLOAT_ANCHOR_GAP)
-            .saturating_sub(FLOAT_PADDING)
-            .clamp(work_x, max_x),
-        y: anchor
-            .y
-            .saturating_sub(FLOAT_ANCHOR_VERTICAL_GAP)
-            .saturating_sub(FLOAT_SIZE)
-            .saturating_add(FLOAT_PADDING)
-            .clamp(work_y, max_y),
-    }
-}
-
-const TRANSLATION_WINDOW_GAP: i32 = 12;
-
-#[derive(Clone, Copy, Debug)]
-struct FloatPlacement {
-    x: i32,
-    y: i32,
-    width: u32,
-    scale_factor: f64,
-    work_x: i32,
-    work_y: i32,
-    work_width: u32,
-    work_height: u32,
-}
-
-fn translation_window_position(placement: FloatPlacement, window_width: u32, window_height: u32) -> Anchor {
-    let work_right = placement.work_x + placement.work_width as i32;
-    let max_x = (work_right - window_width as i32).max(placement.work_x);
-    let max_y = (placement.work_y + placement.work_height as i32 - window_height as i32)
-        .max(placement.work_y);
-    let right_x = placement.x
-        .saturating_add(placement.width as i32)
-        .saturating_add(TRANSLATION_WINDOW_GAP);
-    let left_x = placement.x
-        .saturating_sub(window_width as i32)
-        .saturating_sub(TRANSLATION_WINDOW_GAP);
-    let x = if right_x.saturating_add(window_width as i32) <= work_right {
-        right_x
-    } else {
-        left_x
-    };
-
-    Anchor {
-        x: x.clamp(placement.work_x, max_x),
-        y: placement.y.clamp(placement.work_y, max_y),
-    }
 }
 
 fn handle_mouse_up(
@@ -500,62 +384,14 @@ fn dispatch_mouse_up(
     }
 }
 
-fn monitor_for_anchor(window: &WebviewWindow, anchor: &Anchor) -> Result<tauri::Monitor, String> {
-    let monitors = window.available_monitors().map_err(|error| error.to_string())?;
-    if let Some(monitor) = monitors.iter().find(|monitor| {
-        let position = monitor.position();
-        let size = monitor.size();
-        anchor.x >= position.x
-            && anchor.x < position.x + size.width as i32
-            && anchor.y >= position.y
-            && anchor.y < position.y + size.height as i32
-    }) {
-        return Ok(monitor.clone());
-    }
-
-    window.current_monitor().map_err(|error| error.to_string())?
-        .or_else(|| monitors.into_iter().next())
-        .ok_or_else(|| "No monitor is available for the selection float.".to_string())
+#[tauri::command]
+fn selection_float_ready() -> FloatVisibilitySnapshot {
+    current_visibility_snapshot()
 }
 
-fn show_float(app: &AppHandle, anchor: Anchor, generation: u64) -> Result<(), String> {
-    let window = app.get_webview_window("selection-float")
-        .ok_or_else(|| "Selection float window is unavailable.".to_string())?;
-    let monitor = monitor_for_anchor(&window, &anchor)?;
-    let work_area = monitor.work_area();
-    let position = clamp_float_position(
-        anchor,
-        work_area.position.x,
-        work_area.position.y,
-        work_area.size.width,
-        work_area.size.height,
-    );
-
-    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    unsafe {
-        windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
-            hwnd,
-            None,
-            position.x,
-            position.y,
-            0,
-            0,
-            windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
-                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
-                | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
-        )
-    }
-    .map_err(|error| error.to_string())?;
-    window.show().map_err(|error| error.to_string())?;
-    window.emit("selection-float:show", serde_json::json!({ "generation": generation }))
-        .map_err(|error| error.to_string())
-}
-
-fn hide_float(app: &AppHandle) -> Result<(), String> {
-    let window = app.get_webview_window("selection-float")
-        .ok_or_else(|| "Selection float window is unavailable.".to_string())?;
-    window.hide().map_err(|error| error.to_string())?;
-    window.emit("selection-float:hide", ()).map_err(|error| error.to_string())
+#[tauri::command]
+fn finish_selection_float_hide(app: AppHandle, seq: u64) {
+    finish_hide_float_native(&app, seq);
 }
 
 fn ensure_translation_window(app: &AppHandle) -> Result<WebviewWindow, String> {
@@ -634,6 +470,11 @@ fn handle_resident_window_event(window: &tauri::Window, event: &tauri::WindowEve
     if matches!(event, tauri::WindowEvent::ThemeChanged(_)) {
         sync_tray_icon_theme(window.app_handle());
     }
+    if window.label() == "selection-float" {
+        if let tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
+            handle_float_scale_factor_changed(window, *scale_factor);
+        }
+    }
     if matches!(event, tauri::WindowEvent::Resized(_)) && window.label() == "settings" {
         if let Ok(maximized) = window.is_maximized() {
             let encoded = if maximized { 2 } else { 1 };
@@ -642,10 +483,17 @@ fn handle_resident_window_event(window: &tauri::Window, event: &tauri::WindowEve
             }
         }
     }
-    if matches!(window.label(), "main" | "selection-float") {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            // These windows back the tray and mouse hook throughout the session.
-            // Alt+F4 and native close requests should only dismiss their surface.
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        if window.label() == "selection-float" {
+            // Keep the resident selection-float alive and route dismissal
+            // through the sequenced hide state machine so logical state stays
+            // in sync with the WebView.
+            api.prevent_close();
+            if let Err(error) = hide_float(window.app_handle()) {
+                eprintln!("Could not hide selection-float: {error}");
+            }
+        } else if window.label() == "main" {
+            // Keep the resident translation window alive throughout the session.
             api.prevent_close();
             if let Err(error) = window.hide() {
                 eprintln!("Could not hide resident window {}: {error}", window.label());
@@ -723,27 +571,6 @@ fn is_auto_selection_enabled(app: &AppHandle) -> bool {
 
 fn next_translation_request_id() -> u64 {
     NEXT_TRANSLATION_REQUEST_ID.fetch_add(1, Ordering::Relaxed) + 1
-}
-
-fn capture_float_placement(app: &AppHandle) -> Result<FloatPlacement, String> {
-    let window = app.get_webview_window("selection-float")
-        .ok_or_else(|| "Selection float window is unavailable.".to_string())?;
-    let position = window.outer_position().map_err(|error| error.to_string())?;
-    let size = window.outer_size().map_err(|error| error.to_string())?;
-    let scale_factor = window.scale_factor().map_err(|error| error.to_string())?;
-    let monitor = monitor_for_anchor(&window, &Anchor { x: position.x, y: position.y })?;
-    let work_area = monitor.work_area();
-
-    Ok(FloatPlacement {
-        x: position.x,
-        y: position.y,
-        width: size.width,
-        scale_factor,
-        work_x: work_area.position.x,
-        work_y: work_area.position.y,
-        work_width: work_area.size.width,
-        work_height: work_area.size.height,
-    })
 }
 
 /// Computes the translation window position from the float placement and
@@ -1482,7 +1309,7 @@ async fn set_user_preference(
                     eprintln!("Selection float initialization failed: {error}");
                 }
             }
-            if let Err(error) = refresh_tray_auto_selection(&callback_app) {
+            if let Err(error) = refresh_tray_auto_selection(&callback_app, is_auto_selection_enabled(&callback_app)) {
                 eprintln!(
                     "Tray menu refresh failed after auto selection preference change: {error}"
                 );
@@ -1848,8 +1675,15 @@ async fn translate_selection_float(app: AppHandle) -> Result<(), String> {
                 controller.restore_after_translation_failure(selection.clone())
             };
             if restored {
-                if let Err(show_error) = show_float(&app, selection.anchor, selection.generation) {
-                    eprintln!("Selection float restore failed after translation error: {show_error}");
+                let restore_app = app.clone();
+                let restore_anchor = selection.anchor.clone();
+                let restore_generation = selection.generation;
+                if let Err(show_error) = app.run_on_main_thread(move || {
+                    if let Err(error) = show_float(&restore_app, restore_anchor, restore_generation) {
+                        eprintln!("Selection float restore failed after translation error: {error}");
+                    }
+                }) {
+                    eprintln!("Selection float restore dispatch failed after translation error: {show_error}");
                 }
             }
             // The error window is shown without a translation request, so it
@@ -1881,7 +1715,7 @@ async fn screenshot_translate(app: AppHandle) -> Result<(), String> {
     let status = CaptureStatus(app.clone());
     let request_id = next_translation_request_id();
     app.state::<Mutex<SelectionController>>().lock().unwrap_or_else(|e| e.into_inner()).begin_selection_capture();
-    let _ = hide_float(&app);
+    let _ = hide_float_immediately(&app).await;
     let mut hidden = RestoreWindows(Vec::new());
     for label in ["main", "settings", "add-provider"] {
         if let Some(window) = app.get_webview_window(label) {
@@ -1998,31 +1832,6 @@ fn trigger_selection_shortcut(app: AppHandle, shortcut: String) {
     });
 }
 
-fn build_tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
-    let screenshot_item = MenuItemBuilder::with_id("screenshot-translate", "截图翻译")
-        .build(app).map_err(|error| error.to_string())?;
-    let auto_selection_item = CheckMenuItemBuilder::with_id("toggle-auto-selection", "划词翻译")
-        .checked(is_auto_selection_enabled(app))
-        .build(app)
-        .map_err(|error| error.to_string())?;
-    let settings_item = MenuItemBuilder::with_id("settings", "设置")
-        .build(app)
-        .map_err(|error| error.to_string())?;
-    let quit_item = MenuItemBuilder::with_id("quit", "退出")
-        .build(app)
-        .map_err(|error| error.to_string())?;
-    Menu::with_items(app, &[&screenshot_item, &auto_selection_item, &settings_item, &quit_item])
-        .map_err(|error| error.to_string())
-}
-
-fn refresh_tray_auto_selection(app: &AppHandle) -> Result<(), String> {
-    let tray = app
-        .tray_by_id("duuink-tray")
-        .ok_or_else(|| "Tray icon is unavailable.".to_string())?;
-    let menu = build_tray_menu(app)?;
-    tray.set_menu(Some(menu)).map_err(|error| error.to_string())
-}
-
 fn toggle_auto_selection(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -2032,95 +1841,8 @@ fn toggle_auto_selection(app: &AppHandle) {
     });
 }
 
-fn is_tray_primary_activation(button: MouseButton, button_state: MouseButtonState) -> bool {
-    button == MouseButton::Left && button_state == MouseButtonState::Down
-}
-
-#[cfg(target_os = "windows")]
-fn windows_taskbar_uses_light_theme() -> bool {
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-
-    let subkey = wide_null("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-    let value_name = wide_null("SystemUsesLightTheme");
-    let mut value: u32 = 0;
-    let mut value_size = std::mem::size_of::<u32>() as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            windows::core::PCWSTR(subkey.as_ptr()),
-            windows::core::PCWSTR(value_name.as_ptr()),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(std::ptr::from_mut(&mut value).cast()),
-            Some(&mut value_size),
-        )
-    };
-    status.is_ok() && value != 0
-}
-
-#[cfg(not(target_os = "windows"))]
-fn windows_taskbar_uses_light_theme() -> bool {
-    false
-}
-
-fn tray_icon_image_for_taskbar(light_taskbar: bool) -> Result<TauriImage<'static>, String> {
-    let bytes: &[u8] = if light_taskbar {
-        include_bytes!("../icons/tray-icon-light.png")
-    } else {
-        include_bytes!("../icons/tray-icon-dark.png")
-    };
-    TauriImage::from_bytes(bytes)
-        .map_err(|error| format!("Could not load the tray icon asset: {error}"))
-}
-
-fn sync_tray_icon_theme(app: &AppHandle) {
-    let Some(tray) = app.tray_by_id("duuink-tray") else {
-        return;
-    };
-    match tray_icon_image_for_taskbar(windows_taskbar_uses_light_theme()) {
-        Ok(icon) => {
-            if let Err(error) = tray.set_icon(Some(icon)) {
-                eprintln!("Could not refresh tray icon for system theme: {error}");
-            }
-        }
-        Err(error) => eprintln!("{error}"),
-    }
-}
-
-fn initialize_tray_icon(app: &tauri::App) -> Result<(), String> {
-    let icon = tray_icon_image_for_taskbar(windows_taskbar_uses_light_theme())?;
-    let menu = build_tray_menu(app.handle())?;
-
-    TrayIconBuilder::with_id("duuink-tray")
-        .icon(icon)
-        .tooltip("Duuink")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| {
-            match event.id().as_ref() {
-                "screenshot-translate" => trigger_screenshot(app.clone()),
-                "toggle-auto-selection" => toggle_auto_selection(app),
-                "settings" => spawn_settings_window(app),
-                "quit" => app.exit(0),
-                _ => {}
-            }
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button,
-                button_state,
-                ..
-            } = event
-            {
-                if is_tray_primary_activation(button, button_state) {
-                    show_translation_window(tray.app_handle(), true);
-                }
-            }
-        })
-        .build(app)
-        .map_err(|error| error.to_string())?;
-
-    Ok(())
+fn open_quick_translate_from_tray(app: &AppHandle) {
+    show_translation_window(app, true);
 }
 
 fn initialize_selection_float(app: &AppHandle) -> Result<(), String> {
@@ -2257,7 +1979,14 @@ pub fn run() {
                     appearance.follow_system,
                 )?;
             }
-            initialize_tray_icon(app)?;
+            initialize_tray_icon(
+                app,
+                is_auto_selection_enabled(app.handle()),
+                trigger_screenshot,
+                toggle_auto_selection,
+                spawn_settings_window,
+                open_quick_translate_from_tray,
+            )?;
             let initial = current_preferences(app.handle());
             match shortcuts::Shortcuts::start(app.handle().clone(), &initial.selection_shortcut, &initial.screenshot_shortcut, &initial.quick_translate_shortcut) {
                 Ok(service) => { app.manage(service); }
@@ -2280,6 +2009,8 @@ pub fn run() {
             retranslate_model,
             get_latest_translation,
             translate_selection_float,
+            selection_float_ready,
+            finish_selection_float_hide,
             screenshot_translate,
             enhanced_ocr::get_ocr_status,
             wechat_ocr::set_wechat_ocr_path,

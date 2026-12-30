@@ -1206,35 +1206,7 @@ export function SettingsNavIcon({ name }: { name: "preferences" | "providers" | 
   return <Info className={cls} strokeWidth={1.5} aria-hidden="true" />;
 }
 
-export function BrandMark({
-  className = "app-icon size-[18px] shrink-0",
-  ariaLabel,
-}: {
-  className?: string;
-  ariaLabel?: string;
-}) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 64 64"
-      fill="none"
-      role={ariaLabel ? "img" : undefined}
-      aria-label={ariaLabel}
-      aria-hidden={ariaLabel ? undefined : true}
-    >
-      <g stroke="currentColor" strokeWidth="4.9" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M22.5 12.0 V17.2" />
-        <path d="M10.2 18.0 H34.8" />
-        <path d="M29.8 18.0 C27.8 27.2 21.8 34.4 11.4 39.2" />
-        <path d="M16.2 23.6 C19.8 29.8 25.2 34.8 32.2 38.0" />
-      </g>
-      <g stroke="currentColor" strokeOpacity="0.52" strokeWidth="4.9" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M34.8 52.2 L43.8 29.4 L52.8 52.2" />
-        <path d="M38.0 45.0 H49.6" />
-      </g>
-    </svg>
-  );
-}
+export { BrandMark } from "./BrandGlyph";
 
 export function AboutIcon({ name }: { name: "version" | "github" | "issues" }) {
   if (name === "github") {
