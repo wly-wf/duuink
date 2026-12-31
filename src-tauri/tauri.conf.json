@@ -18,7 +18,7 @@
         "width": 460,
         "height": 480,
         "minWidth": 360,
-        "minHeight": 300,
+        "minHeight": 220,
         "decorations": false,
         "shadow": false,
         "transparent": true,

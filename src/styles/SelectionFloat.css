@@ -1,5 +1,11 @@
 html[data-window="selection-float"], html[data-window="selection-float"] body,
-html[data-window="selection-float"] #root { margin: 0; background: transparent; overflow: hidden; }
+html[data-window="selection-float"] #root {
+  margin: 0;
+  background: transparent !important;
+  background-color: transparent !important;
+  color-scheme: normal;
+  overflow: hidden;
+}
 
 .selection-float-button {
   position: absolute;

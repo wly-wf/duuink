@@ -32,6 +32,7 @@ export function WindowResizeHandles() {
     if (event.button !== 0 || !isTauriDesktop() || document.documentElement.dataset.windowMaximized === "true") return;
     event.preventDefault();
     event.stopPropagation();
+    window.dispatchEvent(new Event("window-manual-resize"));
     void getCurrentWindow().startResizeDragging(direction).catch(() => undefined);
   }
 

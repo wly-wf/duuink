@@ -34,9 +34,13 @@ describe("WindowResizeHandles", () => {
     fireEvent.mouseDown(southEast, { button: 0 });
     expect(mocks.startResizeDragging).toHaveBeenCalledWith("SouthEast");
 
+    const manualResizeSpy = vi.fn();
+    window.addEventListener("window-manual-resize", manualResizeSpy);
     const west = container.querySelector<HTMLElement>('[data-resize-direction="West"]')!;
     fireEvent.mouseDown(west, { button: 0 });
     expect(mocks.startResizeDragging).toHaveBeenCalledWith("West");
+    expect(manualResizeSpy).toHaveBeenCalledTimes(1);
+    window.removeEventListener("window-manual-resize", manualResizeSpy);
   });
 
   it("ignores resize dragging while the window is maximized", () => {

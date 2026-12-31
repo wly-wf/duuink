@@ -206,9 +206,11 @@
 .provider-detail-page,
 .provider-list-nav,
 .add-provider-scroll,
-.model-dialog-list,
-.content {
+.model-dialog-list {
   scrollbar-gutter: stable;
+}
+.content {
+  scrollbar-gutter: stable both-edges;
 }
 *:hover {
   scrollbar-color: rgba(60, 48, 35, 0.18) transparent;
@@ -274,14 +276,31 @@
 
 .text-paragraph {
   margin: 0;
+  min-width: 0;
+  text-align: left;
+  text-wrap: pretty;
+  line-break: normal;
+  hanging-punctuation: allow-end;
   overflow-wrap: anywhere;
-  word-break: break-word;
+}
+.text-content[lang="zh-CN"] .text-paragraph {
+  text-align: justify;
+  text-align-last: left;
+  text-justify: auto;
+}
+.text-content[lang="en-US"] .text-paragraph {
+  text-align: left;
+  hyphens: auto;
+  hyphenate-limit-chars: 8 3 3;
 }
 .text-paragraph + .text-paragraph {
   margin-top: 0.45em;
 }
 
 .text-expandable {
+  position: relative;
+}
+.text-viewport {
   position: relative;
 }
 .text-expandable .text-measure {
@@ -295,31 +314,11 @@
   display: block !important;
   -webkit-line-clamp: unset !important;
 }
-.source-expandable:not(.is-expanded) .source {
-  max-height: calc(var(--source-font-size) * 1.55 * 3.2);
+.source-expandable.is-clamped .source {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   overflow: hidden;
-}
-.translation-expandable:not(.is-expanded) .translation {
-  max-height: calc(var(--translation-font-size) * 1.65 * 8.2);
-  overflow: hidden;
-}
-.source-expandable.is-overflowing:not(.is-expanded)::after {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
-  height: 24px;
-  pointer-events: none;
-  background: linear-gradient(180deg, transparent, var(--canvas) 88%);
-}
-.translation-expandable.is-overflowing:not(.is-expanded)::after {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
-  height: 24px;
-  pointer-events: none;
-  background: linear-gradient(180deg, transparent, var(--card) 88%);
 }
 
 @keyframes duuink-fade-in {
@@ -334,6 +333,25 @@
 }
 .translation-reveal {
   animation: duuink-fade-in 160ms ease-out both;
+}
+
+@keyframes duuink-stream-caret {
+  0%, 100% {
+    opacity: 0.9;
+  }
+  50% {
+    opacity: 0.2;
+  }
+}
+.streaming-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.14em;
+  border-radius: 9999px;
+  background-color: var(--brand-accent);
+  animation: duuink-stream-caret 0.85s ease-in-out infinite;
 }
 
 @keyframes duuink-caret-blink {
@@ -391,6 +409,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .translation-reveal,
+  .streaming-caret,
   .shortcut-input-caret,
   .shortcut-recording-dot {
     animation: none !important;

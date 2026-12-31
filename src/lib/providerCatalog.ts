@@ -7,7 +7,24 @@ import xiaomiMimoIcon from "../assets/providers/xiaomi-mimo.svg";
 import zhipuIcon from "../assets/providers/zhipu.svg";
 
 export type SettingsPage = "providers" | "generic" | "preferences" | "shortcuts" | "proxy" | "about";
-type ProviderTranslationResult = { providerId: ProviderId; model: string; targetLanguage?: TargetLanguage; revision?: number; translation?: string | null; error?: string | null };
+export type ProviderTranslationResult = {
+  providerId: ProviderId;
+  model: string;
+  targetLanguage?: TargetLanguage;
+  revision?: number;
+  translation?: string | null;
+  error?: string | null;
+  streaming?: boolean;
+  streamSeq?: number;
+};
+export type TranslationStreamUpdate = {
+  requestId: number;
+  providerId: ProviderId;
+  model: string;
+  revision: number;
+  streamSeq: number;
+  translation: string | null;
+};
 export type TargetLanguage = "zh" | "en";
 export type Translation = { source: string; targetLanguage?: TargetLanguage; results: ProviderTranslationResult[]; requestId?: number };
 export type TranslationError = { requestId: number; message: string };

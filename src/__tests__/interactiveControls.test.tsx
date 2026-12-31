@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiKeyInput,
   AvailableModelsDialog,
+  ExpandableText,
   FontSizeStepper,
   ModelPicker,
   SegmentedControl,
@@ -131,5 +132,109 @@ describe("Redesigned commercial interactive controls", () => {
     expect(search).toHaveValue("");
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("embeds a centered hairline seam pill on the divider when source text overflows and toggles cleanly", async () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const height = this.classList.contains("text-measure") ? 124 : 66;
+      return {
+        x: 0,
+        y: 0,
+        width: 380,
+        height,
+        top: 0,
+        right: 380,
+        bottom: height,
+        left: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+
+    try {
+      const { container } = render(
+        <ExpandableText
+          kind="source"
+          text={"全端默认网络策略调整为「代理优先」".repeat(8)}
+          contentClassName="pr-7"
+          fontSize={16}
+          withDivider
+        />,
+      );
+
+      const button = await screen.findByRole("button", { name: "展开完整原文" });
+      expect(button).toHaveTextContent("");
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      expect(button).not.toHaveAttribute("title");
+
+      // Divider integrates the icon-only expand pill directly outside the text frame.
+      const divider = container.querySelector(".translation-divider.source-expand-seam");
+      expect(divider).toBeInTheDocument();
+      expect(divider).toContainElement(button);
+      expect(container.querySelector(".text-content-frame")).not.toContainElement(button);
+      expect(container.querySelector(".source-expandable")).toHaveClass("is-clamped");
+
+      fireEvent.click(button);
+      expect(button).toHaveTextContent("");
+      expect(button).toHaveAttribute("aria-label", "收起完整原文");
+      expect(button).toHaveAttribute("aria-expanded", "true");
+      expect(container.querySelector(".source-expandable")).toHaveClass("is-expanded");
+      expect(container.querySelector(".source-expandable")).not.toHaveClass("is-clamped");
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("renders a plain divider hairline without an expand pill when source text fits within three lines", async () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return {
+        x: 0,
+        y: 0,
+        width: 380,
+        height: 44,
+        top: 0,
+        right: 380,
+        bottom: 44,
+        left: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+
+    try {
+      const { container } = render(
+        <ExpandableText
+          kind="source"
+          text="简短原文内容"
+          contentClassName="pr-7"
+          fontSize={14}
+          withDivider
+        />,
+      );
+
+      await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+      expect(container.querySelector(".translation-divider")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "展开完整原文" })).not.toBeInTheDocument();
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("sets language attributes and injects non-intrusive <wbr> break points in long domains without altering textContent", () => {
+    const sourceText = "开代理使用时固定 linux.do 与 challenges.cloudflare.com 为同一节点";
+    const { container, rerender } = render(<ExpandableText kind="source" text={sourceText} />);
+
+    const sourceContent = container.querySelector(".source:not(.text-measure)");
+    const sourceMeasure = container.querySelector(".source.text-measure");
+    expect(sourceContent).toHaveAttribute("lang", "zh-CN");
+    expect(sourceMeasure).toHaveAttribute("lang", "zh-CN");
+    expect(sourceContent).toHaveTextContent(sourceText);
+    // challenges.cloudflare.com gets 2 <wbr> hints (after challenges. and cloudflare.), while short linux.do stays intact.
+    expect(sourceContent?.querySelectorAll("wbr")).toHaveLength(2);
+
+    const englishText = "Pin linux.do and https://github.com/wly-wf/duuink to the same node.";
+    rerender(<ExpandableText kind="translation" text={englishText} />);
+    const translationContent = container.querySelector(".translation:not(.text-measure)");
+    expect(translationContent).toHaveAttribute("lang", "en-US");
+    expect(translationContent).toHaveTextContent(englishText);
+    expect(translationContent?.querySelectorAll("wbr").length).toBeGreaterThanOrEqual(4);
   });
 });

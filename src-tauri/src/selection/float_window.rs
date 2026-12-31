@@ -99,26 +99,67 @@ pub(crate) fn translation_window_position(
     window_width: u32,
     window_height: u32,
 ) -> Anchor {
+    let work_left = placement.work_x;
     let work_right = placement.work_x + placement.work_width as i32;
-    let max_x = (work_right - window_width as i32).max(placement.work_x);
-    let max_y = (placement.work_y + placement.work_height as i32 - window_height as i32)
-        .max(placement.work_y);
+    let work_top = placement.work_y;
+    let work_bottom = placement.work_y + placement.work_height as i32;
+    let max_x = (work_right - window_width as i32).max(work_left);
+    let max_y = (work_bottom - window_height as i32).max(work_top);
+    let gap = physical_float_metric(TRANSLATION_WINDOW_GAP, placement.scale_factor);
     let right_x = placement
         .x
         .saturating_add(placement.width as i32)
-        .saturating_add(TRANSLATION_WINDOW_GAP);
+        .saturating_add(gap);
     let left_x = placement
         .x
         .saturating_sub(window_width as i32)
-        .saturating_sub(TRANSLATION_WINDOW_GAP);
-    let x = if right_x.saturating_add(window_width as i32) <= work_right {
+        .saturating_sub(gap);
+
+    let right_fits = right_x.saturating_add(window_width as i32) <= work_right;
+    let left_fits = left_x >= work_left;
+    let space_right = work_right.saturating_sub(placement.x.saturating_add(placement.width as i32));
+    let space_left = placement.x.saturating_sub(work_left);
+
+    let x = if right_fits {
+        right_x
+    } else if left_fits {
+        left_x
+    } else if space_right >= space_left {
         right_x
     } else {
         left_x
     };
     Anchor {
-        x: x.clamp(placement.work_x, max_x),
-        y: placement.y.clamp(placement.work_y, max_y),
+        x: x.clamp(work_left, max_x),
+        y: placement.y.clamp(work_top, max_y),
+    }
+}
+
+fn set_float_cloaked(hwnd: windows::Win32::Foundation::HWND, cloaked: bool) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    let value: i32 = i32::from(cloaked);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAK,
+            std::ptr::from_ref(&value).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+fn cloak_and_hide_hwnd(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::{
+        Graphics::Dwm::DwmFlush,
+        UI::WindowsAndMessaging::{ShowWindow, SW_HIDE},
+    };
+    // Cloak in DWM and wait one VSync before SW_HIDE so Chromium's WebView2
+    // surface teardown on SW_HIDE (WebView2Feedback #5607) happens while the
+    // HWND is already excluded from DWM composition, preventing any white box.
+    set_float_cloaked(hwnd, true);
+    unsafe {
+        let _ = DwmFlush();
+        let _ = ShowWindow(hwnd, SW_HIDE);
     }
 }
 
@@ -286,9 +327,9 @@ pub(crate) fn show_float(app: &AppHandle, anchor: Anchor, generation: u64) -> Re
         shape_float_window_as_round_rect(hwnd, target_scale)?;
     }
 
-    // Atomically move, ensure topmost z-order, and reveal without activating.
-    // Because the WebView starts and ends every normal hide cycle at opacity 0,
-    // revealing the HWND introduces zero stale-frame flash.
+    // Keep cloaked while positioning and revealing the HWND, flush one VSync so
+    // WebView2's transparent surface is mapped, then atomically uncloak in DWM.
+    set_float_cloaked(hwnd, true);
     unsafe {
         SetWindowPos(
             hwnd,
@@ -301,6 +342,10 @@ pub(crate) fn show_float(app: &AppHandle, anchor: Anchor, generation: u64) -> Re
         )
     }
     .map_err(|error| error.to_string())?;
+    unsafe {
+        let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+    }
+    set_float_cloaked(hwnd, false);
     window
         .emit(
             "selection-float:show",
@@ -322,12 +367,7 @@ pub(crate) fn finish_hide_float_native(app: &AppHandle, seq: u64) {
             return;
         };
         if let Ok(hwnd) = window.hwnd() {
-            unsafe {
-                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                    hwnd,
-                    windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
-                );
-            }
+            cloak_and_hide_hwnd(hwnd);
         }
     });
 }
@@ -363,31 +403,27 @@ pub(crate) async fn hide_float_immediately(app: &AppHandle) -> Result<(), String
     };
     FLOAT_LOGICAL_VISIBLE.store(false, Ordering::SeqCst);
     let seq = FLOAT_VISIBILITY_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    let _ = window.emit(
-        "selection-float:hide",
-        serde_json::json!({ "seq": seq, "immediate": true }),
-    );
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let capture_window = window.clone();
+    // Hide the native HWND and flush DWM *before* resetting the DOM opacity so
+    // the user never sees an empty backing frame during click-to-translate.
     window
         .run_on_main_thread(move || {
             let result = capture_window
                 .hwnd()
                 .map_err(|error| error.to_string())
-                .and_then(|hwnd| {
-                    unsafe {
-                        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                            hwnd,
-                            windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
-                        );
-                        let _ = windows::Win32::Graphics::Dwm::DwmFlush();
-                    }
-                    Ok(())
+                .map(|hwnd| {
+                    cloak_and_hide_hwnd(hwnd);
                 });
             let _ = sender.send(result);
         })
         .map_err(|error| error.to_string())?;
-    receiver.await.map_err(|error| error.to_string())?
+    receiver.await.map_err(|error| error.to_string())??;
+    let _ = window.emit(
+        "selection-float:hide",
+        serde_json::json!({ "seq": seq, "immediate": true }),
+    );
+    Ok(())
 }
 
 pub(crate) fn capture_float_placement(app: &AppHandle) -> Result<FloatPlacement, String> {
@@ -396,7 +432,6 @@ pub(crate) fn capture_float_placement(app: &AppHandle) -> Result<FloatPlacement,
         .ok_or_else(|| "Selection float window is unavailable.".to_string())?;
     let position = window.outer_position().map_err(|error| error.to_string())?;
     let size = window.outer_size().map_err(|error| error.to_string())?;
-    let scale_factor = window.scale_factor().map_err(|error| error.to_string())?;
     let monitor = monitor_for_anchor(
         &window,
         &Anchor {
@@ -404,6 +439,7 @@ pub(crate) fn capture_float_placement(app: &AppHandle) -> Result<FloatPlacement,
             y: position.y,
         },
     )?;
+    let scale_factor = monitor.scale_factor();
     let work_area = monitor.work_area();
 
     Ok(FloatPlacement {
@@ -450,5 +486,61 @@ mod tests {
         let physical_size = physical_float_metric(FLOAT_SIZE, 1.5);
         assert_eq!(physical_size, 39);
         assert_eq!(clamped.y, 1080 - physical_size);
+    }
+
+    #[test]
+    fn translation_window_flips_left_at_right_edge_and_right_at_left_edge() {
+        // Float button pinned at right edge of a 1920px screen -> window opens cleanly to the left.
+        let right_edge = FloatPlacement {
+            x: 1894,
+            y: 260,
+            width: 26,
+            scale_factor: 1.0,
+            work_x: 0,
+            work_y: 0,
+            work_width: 1920,
+            work_height: 1040,
+        };
+        assert_eq!(
+            translation_window_position(right_edge, 460, 260),
+            Anchor { x: 1894 - 460 - 12, y: 260 }
+        );
+
+        // Float button at left edge of a 1920px screen -> window opens cleanly to the right.
+        let left_edge = FloatPlacement {
+            x: 4,
+            y: 260,
+            width: 26,
+            scale_factor: 1.0,
+            work_x: 0,
+            work_y: 0,
+            work_width: 1920,
+            work_height: 1040,
+        };
+        assert_eq!(
+            translation_window_position(left_edge, 460, 260),
+            Anchor { x: 4 + 26 + 12, y: 260 }
+        );
+    }
+
+    #[test]
+    fn translation_window_respects_hidpi_gap_and_negative_monitor_origin() {
+        // Secondary monitor on the left (-1920..0) at 150% DPI, float near its right edge.
+        let placement = FloatPlacement {
+            x: -39,
+            y: 900,
+            width: 39,
+            scale_factor: 1.5,
+            work_x: -1920,
+            work_y: 0,
+            work_width: 1920,
+            work_height: 1040,
+        };
+        let gap = physical_float_metric(TRANSLATION_WINDOW_GAP, 1.5);
+        assert_eq!(gap, 18);
+        let pos = translation_window_position(placement, 690, 360);
+        assert_eq!(pos.x, -39 - 690 - 18);
+        // Clamped upward so bottom touches 1040 cleanly.
+        assert_eq!(pos.y, 1040 - 360);
     }
 }

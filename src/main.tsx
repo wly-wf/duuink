@@ -25,7 +25,9 @@ try {
     const resolved = mode === "system" ? (systemDark ? "dark" : "light") : mode;
     document.documentElement.dataset.theme = resolved;
     document.documentElement.dataset.themeMode = mode;
-    document.documentElement.style.colorScheme = resolved;
+    if (document.documentElement.dataset.window !== "selection-float") {
+      document.documentElement.style.colorScheme = resolved;
+    }
     if (stored.sourceFontSize) document.documentElement.style.setProperty("--source-font-size", `${stored.sourceFontSize}px`);
     if (stored.translationFontSize) document.documentElement.style.setProperty("--translation-font-size", `${stored.translationFontSize}px`);
   }

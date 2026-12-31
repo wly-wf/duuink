@@ -121,7 +121,6 @@ describe("MainWindow copy translation action", () => {
       expect(header!.compareDocumentPosition(body!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
 
-    fireEvent.click(screen.getByRole("button", { name: "复制原文" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("Hello world"));
+    expect(screen.queryByRole("button", { name: "复制原文" })).not.toBeInTheDocument();
   });
 });

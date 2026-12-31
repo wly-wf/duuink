@@ -4,7 +4,7 @@
 use std::error::Error as StdError;
 use reqwest::Response;
 
-const JSON_LIMIT: usize = 4 * 1024 * 1024;
+pub(crate) const JSON_LIMIT: usize = 4 * 1024 * 1024;
 const ERROR_LIMIT: usize = 4096;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub(crate) struct ReadError {
 }
 
 impl ReadError {
-    fn non_retryable(message: impl Into<String>) -> Self {
+    pub(crate) fn non_retryable(message: impl Into<String>) -> Self {
         Self { message: message.into(), retryable: false }
     }
 }

@@ -231,5 +231,171 @@ mod tests {
         assert_eq!(requests.len(), 2);
         assert!(requests[1].contains("\"reasoning_content\":\"step 1\""));
     }
+
+    #[test]
+    fn streaming_translation_emits_incremental_sse_updates_and_sends_stream_true() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let task = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut bytes = Vec::new();
+            loop {
+                let mut buffer = [0; 4096];
+                let count = socket.read(&mut buffer).unwrap();
+                assert!(count > 0);
+                bytes.extend_from_slice(&buffer[..count]);
+                if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&bytes[..end]).to_lowercase();
+                    let length: usize = headers
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .map(|value| value.trim().parse().unwrap())
+                        .unwrap_or(0);
+                    if bytes.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            socket.flush().unwrap();
+            // Split a multi-byte UTF-8 Chinese character ("你") across two TCP writes.
+            let chunk1 = "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\n".as_bytes();
+            let split_at = chunk1.len() - 8;
+            socket.write_all(&chunk1[..split_at]).unwrap();
+            socket.flush().unwrap();
+            thread::sleep(Duration::from_millis(25));
+            socket.write_all(&chunk1[split_at..]).unwrap();
+            socket.flush().unwrap();
+            thread::sleep(Duration::from_millis(25));
+            socket
+                .write_all("data: {\"choices\":[{\"delta\":{\"content\":\"，世界\"}}]}\n\n".as_bytes())
+                .unwrap();
+            socket.flush().unwrap();
+            thread::sleep(Duration::from_millis(25));
+            socket
+                .write_all(b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+                .unwrap();
+            socket.flush().unwrap();
+            String::from_utf8_lossy(&bytes).into_owned()
+        });
+        let config = crate::StoredProviderConfig {
+            vendor_name: "DeepSeek".into(),
+            api_key: "dummy".into(),
+            base_url: url,
+            model: "deepseek-flash".into(),
+            models: vec!["deepseek-flash".into()],
+        };
+        let mut updates = Vec::new();
+        let result = tauri::async_runtime::block_on(crate::request_translation_with_config_streaming(
+            "deepseek".into(),
+            "deepseek-flash".into(),
+            "Hello world".into(),
+            UserPreferences::default(),
+            config,
+            crate::TargetLanguage::Chinese,
+            |update| updates.push(update),
+        ))
+        .unwrap();
+        let request = task.join().unwrap();
+        assert!(request.contains("\"stream\":true"));
+        assert_eq!(result.translation.as_deref(), Some("你好，世界"));
+        assert!(!result.streaming);
+        assert_eq!(
+            updates,
+            vec![
+                crate::StreamUpdate::Text("你好".into()),
+                crate::StreamUpdate::Text("你好，世界".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn streaming_translation_resets_before_quality_repair_and_streams_corrected_output() {
+        let first_sse = concat!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"draft thought\",\"content\":\"Hello 中文\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        )
+        .to_string();
+        let second_sse = concat!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Hello world\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        )
+        .to_string();
+        let (url, task) = multi_response_server(vec![first_sse, second_sse]);
+        let config = crate::StoredProviderConfig {
+            vendor_name: "DeepSeek".into(),
+            api_key: "dummy".into(),
+            base_url: url,
+            model: "deepseek-flash".into(),
+            models: vec!["deepseek-flash".into()],
+        };
+        let mut updates = Vec::new();
+        let result = tauri::async_runtime::block_on(crate::request_translation_with_config_streaming(
+            "deepseek".into(),
+            "deepseek-flash".into(),
+            "你好世界".into(),
+            UserPreferences::default(),
+            config,
+            crate::TargetLanguage::English,
+            |update| updates.push(update),
+        ))
+        .unwrap();
+        let requests = task.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].contains("\"reasoning_content\":\"draft thought\""));
+        assert_eq!(result.translation.as_deref(), Some("Hello world"));
+        assert_eq!(
+            updates,
+            vec![
+                crate::StreamUpdate::Text("Hello 中文".into()),
+                crate::StreamUpdate::Reset,
+                crate::StreamUpdate::Text("Hello world".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn streaming_translation_falls_back_when_stream_param_is_rejected() {
+        let reject_body = r#"{"error":{"message":"stream parameter is not supported for this model"}}"#;
+        let reject = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reject_body}",
+            reject_body.len()
+        );
+        let ok_body = r#"{"choices":[{"finish_reason":"stop","message":{"content":"你好"}}]}"#;
+        let ok = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ok_body}",
+            ok_body.len()
+        );
+        let (url, task) = multi_response_server(vec![reject, ok]);
+        let config = crate::StoredProviderConfig {
+            vendor_name: "OpenAI".into(),
+            api_key: "dummy".into(),
+            base_url: url,
+            model: "custom-model".into(),
+            models: vec!["custom-model".into()],
+        };
+        let result = tauri::async_runtime::block_on(crate::request_translation_with_config_streaming(
+            "openai".into(),
+            "custom-model".into(),
+            "Hello".into(),
+            UserPreferences::default(),
+            config,
+            crate::TargetLanguage::Chinese,
+            |_| {},
+        ))
+        .unwrap();
+        let requests = task.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("\"stream\":true"));
+        assert!(requests[1].contains("\"stream\":false"));
+        assert_eq!(result.translation.as_deref(), Some("你好"));
+    }
 }
 

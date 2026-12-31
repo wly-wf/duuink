@@ -750,7 +750,7 @@ fn model_refresh_preserves_in_flight_results_and_rejects_old_revisions() {
     let row = |provider: &str, text: Option<&str>| ProviderTranslation {
         provider_id: provider.into(), model: "same-model".into(), revision: 0,
         target_language: TargetLanguage::Chinese,
-        translation: text.map(str::to_string), error: None,
+        translation: text.map(str::to_string), error: None, streaming: text.is_none(), stream_seq: 0,
     };
     let mut batch = TranslationBatch {
         source: "hello".into(), request_id: 42,
@@ -783,7 +783,7 @@ fn model_refresh_preserves_in_flight_results_and_rejects_old_revisions() {
 fn direction_switch_is_per_model_and_refresh_retains_its_own_language() {
     let row = |provider: &str, model: &str, text: Option<&str>| ProviderTranslation {
         provider_id: provider.into(), model: model.into(), revision: 0,
-        target_language: TargetLanguage::Chinese, translation: text.map(str::to_string), error: None,
+        target_language: TargetLanguage::Chinese, translation: text.map(str::to_string), error: None, streaming: text.is_none(), stream_seq: 0,
     };
     let mut batch = TranslationBatch {
         source: "Please click 确定".into(), request_id: 42, target_language: TargetLanguage::Chinese,
@@ -810,6 +810,47 @@ fn direction_switch_is_per_model_and_refresh_retains_its_own_language() {
     let before_missing = serde_json::to_value(&batch).unwrap();
     assert!(batch.begin_model_refresh("missing", "same", Some(TargetLanguage::English)).is_err());
     assert_eq!(serde_json::to_value(&batch).unwrap(), before_missing);
+}
+
+#[test]
+fn batch_streaming_updates_advance_sequence_block_refresh_and_ignore_stale_revisions() {
+    let mut batch = TranslationBatch {
+        source: "Hello world".into(),
+        request_id: 7,
+        target_language: TargetLanguage::Chinese,
+        results: vec![ProviderTranslation {
+            provider_id: "deepseek".into(),
+            model: "deepseek-chat".into(),
+            target_language: TargetLanguage::Chinese,
+            revision: 0,
+            translation: None,
+            error: None,
+            streaming: true,
+            stream_seq: 0,
+        }],
+    };
+    assert_eq!(batch.apply_model_stream("deepseek", "deepseek-chat", 0, Some("你好".into())), Some(1));
+    assert_eq!(batch.results[0].translation.as_deref(), Some("你好"));
+    assert!(batch.results[0].streaming);
+    // Refresh is blocked while streaming even though partial text is present.
+    assert!(batch.begin_model_refresh("deepseek", "deepseek-chat", None).is_err());
+    // Direction switch is allowed mid-stream and advances the revision.
+    assert_eq!(batch.begin_model_refresh("deepseek", "deepseek-chat", Some(TargetLanguage::English)).unwrap(), 1);
+    assert_eq!(batch.results[0].translation, None);
+    assert_eq!(batch.results[0].stream_seq, 0);
+    assert!(batch.results[0].streaming);
+    // Stale revision 0 stream chunk is rejected.
+    assert_eq!(batch.apply_model_stream("deepseek", "deepseek-chat", 0, Some("过期".into())), None);
+    // Active revision 1 streams and completes cleanly.
+    assert_eq!(batch.apply_model_stream("deepseek", "deepseek-chat", 1, Some("Hello".into())), Some(1));
+    let mut done = batch.results[0].clone();
+    done.translation = Some("Hello world".into());
+    done.streaming = false;
+    assert!(batch.apply_model_result(&done));
+    assert!(!batch.results[0].streaming);
+    assert_eq!(batch.results[0].translation.as_deref(), Some("Hello world"));
+    // Late stream chunk after completion is ignored.
+    assert_eq!(batch.apply_model_stream("deepseek", "deepseek-chat", 1, Some("late".into())), None);
 }
 
 #[test]

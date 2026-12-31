@@ -39,7 +39,10 @@ function applyFloatThemeFromStorage() {
     const resolved = mode === "system" ? (systemDark ? "dark" : "light") : mode;
     document.documentElement.dataset.theme = resolved;
     document.documentElement.dataset.themeMode = mode;
-    document.documentElement.style.colorScheme = resolved;
+    // Never set color-scheme on the transparent selection-float WebView2 host:
+    // Chromium paints an opaque Canvas background under color-scheme during
+    // opacity fade-out, leaving a white square before SW_HIDE.
+    document.documentElement.style.removeProperty("color-scheme");
   } catch {
     // Keep current theme attribute if storage is unavailable.
   }

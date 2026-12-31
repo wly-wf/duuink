@@ -21,7 +21,10 @@ use desktop::{
     tray::{
         initialize_tray_icon, refresh_tray_auto_selection, sync_tray_icon_theme,
     },
-    window_layout::fit_resizable_window,
+    window_layout::{
+        compute_downward_fit_height, estimate_initial_translation_window_height,
+        fit_resizable_window, HeightFitResult,
+    },
 };
 #[cfg(test)]
 use desktop::tray::{is_tray_primary_activation, tray_icon_image_for_taskbar};
@@ -64,7 +67,7 @@ use std::{
 use tauri::{
     window::Color,
     webview::PageLoadEvent,
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position, Size, Theme, WebviewUrl,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, Size, Theme, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder,
 };
 #[cfg(test)]
@@ -73,9 +76,9 @@ use tauri::tray::{MouseButton, MouseButtonState};
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 const THINKING_DISABLED: &str = "disabled";
 const TRANSLATION_WINDOW_WIDTH: f64 = 460.0;
-const TRANSLATION_WINDOW_HEIGHT: f64 = 480.0;
 const TRANSLATION_WINDOW_MIN_WIDTH: f64 = 360.0;
-const TRANSLATION_WINDOW_MIN_HEIGHT: f64 = 300.0;
+const TRANSLATION_WINDOW_MIN_HEIGHT: f64 = 220.0;
+const QUICK_TRANSLATE_MIN_HEIGHT: f64 = 380.0;
 const SETTINGS_WINDOW_WIDTH: f64 = 960.0;
 const SETTINGS_WINDOW_HEIGHT: f64 = 680.0;
 const SETTINGS_WINDOW_MIN_WIDTH: f64 = 640.0;
@@ -131,20 +134,46 @@ struct ProviderTranslation {
     revision: u64,
     translation: Option<String>,
     error: Option<String>,
+    streaming: bool,
+    stream_seq: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TranslationStreamUpdate {
+    request_id: u64,
+    provider_id: String,
+    model: String,
+    revision: u64,
+    stream_seq: u64,
+    translation: Option<String>,
 }
 
 impl TranslationBatch {
     fn begin_model_refresh(&mut self, provider: &str, model: &str, language: Option<TargetLanguage>) -> Result<u64, String> {
         let target = self.results.iter_mut().find(|result| result.provider_id == provider && result.model == model)
             .ok_or("未找到要重新翻译的模型。")?;
-        if language.is_none() && target.translation.is_none() && target.error.is_none() {
+        if language.is_none() && (target.streaming || (target.translation.is_none() && target.error.is_none())) {
             return Err("该模型正在翻译，请稍候。".into());
         }
         target.revision += 1;
         if let Some(language) = language { target.target_language = language; }
         target.translation = None;
         target.error = None;
+        target.streaming = true;
+        target.stream_seq = 0;
         Ok(target.revision)
+    }
+
+    fn apply_model_stream(&mut self, provider: &str, model: &str, revision: u64, translation: Option<String>) -> Option<u64> {
+        let target = self.results.iter_mut().find(|result| {
+            result.provider_id == provider && result.model == model
+                && result.revision == revision && result.streaming
+        })?;
+        target.stream_seq = target.stream_seq.saturating_add(1);
+        target.translation = translation;
+        target.error = None;
+        Some(target.stream_seq)
     }
 
     fn apply_model_result(&mut self, incoming: &ProviderTranslation) -> bool {
@@ -152,7 +181,10 @@ impl TranslationBatch {
             result.provider_id == incoming.provider_id && result.model == incoming.model
                 && result.revision == incoming.revision
         }) else { return false; };
+        let next_seq = target.stream_seq.saturating_add(1);
         *target = incoming.clone();
+        target.streaming = false;
+        target.stream_seq = next_seq;
         true
     }
 }
@@ -428,6 +460,9 @@ fn show_translation_window(app: &AppHandle, open_quick_translate: bool) {
 fn activate_translation_window(app: &AppHandle, open_quick_translate: bool) -> Result<(), String> {
     let window = ensure_translation_window(app)?;
     configure_translation_window(&window)?;
+    if open_quick_translate {
+        ensure_quick_translate_window_height(&window);
+    }
     let preferences = current_preferences(app);
     let appearance = current_window_appearance(app);
     configure_standard_window_frame(&window, appearance.dark, appearance.follow_system)?;
@@ -573,21 +608,161 @@ fn next_translation_request_id() -> u64 {
     NEXT_TRANSLATION_REQUEST_ID.fetch_add(1, Ordering::Relaxed) + 1
 }
 
-/// Computes the translation window position from the float placement and
-/// applies it. The size used for the left/right decision is derived from the
-/// locked logical window size and the float monitor's scale factor, so a
-/// stale or hidden window state cannot skew the result.
-fn position_translation_window(window: &WebviewWindow, placement: FloatPlacement) -> Result<(), String> {
-    let current = window.outer_size().ok().filter(|size| size.width > 0 && size.height > 0);
-    let width = current
-        .map(|size| size.width)
-        .unwrap_or_else(|| (TRANSLATION_WINDOW_WIDTH * placement.scale_factor).round().max(1.0) as u32);
-    let height = current
-        .map(|size| size.height)
-        .unwrap_or_else(|| (TRANSLATION_WINDOW_HEIGHT * placement.scale_factor).round().max(1.0) as u32);
-    let position = translation_window_position(placement, width, height);
-    window.set_position(Position::Physical(PhysicalPosition::new(position.x, position.y)))
+fn resolve_translation_window_logical_width(window: &WebviewWindow, placement: FloatPlacement) -> f64 {
+    let work_logical_width = (f64::from(placement.work_width) / placement.scale_factor.max(0.1))
+        .floor()
+        .max(1.0);
+    let current_logical_width = window
+        .inner_size()
+        .ok()
+        .filter(|size| size.width > 0)
+        .and_then(|size| {
+            let scale = window.scale_factor().ok().filter(|s| *s > 0.1)?;
+            Some(f64::from(size.width) / scale)
+        })
+        .unwrap_or(TRANSLATION_WINDOW_WIDTH);
+    let effective_min = TRANSLATION_WINDOW_MIN_WIDTH.min(work_logical_width).max(1.0);
+    current_logical_width.clamp(effective_min, work_logical_width)
+}
+
+fn apply_translation_window_bounds(
+    window: &WebviewWindow,
+    placement: FloatPlacement,
+    logical_width: f64,
+    logical_height: f64,
+) -> Result<(), String> {
+    let scale = placement.scale_factor.max(0.1);
+    let (frame_width, frame_height) = match (window.outer_size(), window.inner_size()) {
+        (Ok(outer), Ok(inner)) if outer.width > 0 && outer.height > 0 => (
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        ),
+        _ => (0, 0),
+    };
+    let target_outer_width = ((logical_width * scale).round().max(1.0) as u32 + frame_width)
+        .min(placement.work_width.max(1));
+    let target_outer_height = ((logical_height * scale).round().max(1.0) as u32 + frame_height)
+        .min(placement.work_height.max(1));
+    let target_inner_width = target_outer_width.saturating_sub(frame_width).max(1);
+    let target_inner_height = target_outer_height.saturating_sub(frame_height).max(1);
+    let position = translation_window_position(placement, target_outer_width, target_outer_height);
+    window
+        .set_size(Size::Physical(PhysicalSize::new(
+            target_inner_width,
+            target_inner_height,
+        )))
+        .map_err(|error| error.to_string())?;
+    window
+        .set_position(Position::Physical(PhysicalPosition::new(position.x, position.y)))
         .map_err(|error| error.to_string())
+}
+
+fn compute_initial_translation_window_bounds(
+    window: &WebviewWindow,
+    placement: FloatPlacement,
+    source: &str,
+    provider_count: usize,
+    preferences: &UserPreferences,
+) -> (f64, f64) {
+    let scale = placement.scale_factor.max(0.1);
+    let work_logical_height = (f64::from(placement.work_height) / scale).floor().max(1.0);
+    let logical_width = resolve_translation_window_logical_width(window, placement);
+    let logical_height = estimate_initial_translation_window_height(
+        source,
+        provider_count,
+        preferences.source_font_size,
+        preferences.translation_font_size,
+        logical_width,
+        TRANSLATION_WINDOW_MIN_HEIGHT,
+        work_logical_height,
+    );
+    (logical_width, logical_height)
+}
+
+/// Computes a compact fallback translation window position from the float
+/// placement (used when showing a float-triggered error state).
+fn position_translation_window(window: &WebviewWindow, placement: FloatPlacement) -> Result<(), String> {
+    let logical_width = resolve_translation_window_logical_width(window, placement);
+    apply_translation_window_bounds(window, placement, logical_width, TRANSLATION_WINDOW_MIN_HEIGHT.max(240.0))
+}
+
+fn ensure_quick_translate_window_height(window: &WebviewWindow) {
+    let Ok(inner) = window.inner_size() else {
+        return;
+    };
+    let Ok(scale) = window.scale_factor() else {
+        return;
+    };
+    if scale <= 0.1 || f64::from(inner.height) / scale >= QUICK_TRANSLATE_MIN_HEIGHT - 1.0 {
+        return;
+    }
+    let current_width = (f64::from(inner.width) / scale).max(TRANSLATION_WINDOW_MIN_WIDTH);
+    let _ = fit_resizable_window(
+        window,
+        current_width,
+        QUICK_TRANSLATE_MIN_HEIGHT,
+        TRANSLATION_WINDOW_MIN_WIDTH,
+        TRANSLATION_WINDOW_MIN_HEIGHT,
+        false,
+    );
+}
+
+#[tauri::command]
+fn fit_translation_window_height(
+    window: WebviewWindow,
+    desired_logical_height: f64,
+    allow_shrink: bool,
+) -> Result<HeightFitResult, String> {
+    if window.label() != "main" {
+        return Err("Only the translation window can auto-fit its height.".into());
+    }
+    if !desired_logical_height.is_finite() || desired_logical_height <= 0.0 {
+        return Ok(HeightFitResult {
+            resized: false,
+            reached_bottom: false,
+            target_outer_height: 0,
+        });
+    }
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        return Ok(HeightFitResult {
+            resized: false,
+            reached_bottom: false,
+            target_outer_height: 0,
+        });
+    }
+    let monitor = window
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+        .or(window.primary_monitor().map_err(|error| error.to_string())?)
+        .ok_or_else(|| "No monitor is available for the translation window.".to_string())?;
+    let work = monitor.work_area();
+    let scale = monitor.scale_factor().max(0.1);
+    let position = window.outer_position().map_err(|error| error.to_string())?;
+    let outer = window.outer_size().map_err(|error| error.to_string())?;
+    let inner = window.inner_size().map_err(|error| error.to_string())?;
+    let frame_height = outer.height.saturating_sub(inner.height);
+    let desired_outer_height = (desired_logical_height * scale).round().max(1.0) as u32 + frame_height;
+    let min_outer_height = (TRANSLATION_WINDOW_MIN_HEIGHT * scale).round().max(1.0) as u32 + frame_height;
+
+    let result = compute_downward_fit_height(
+        outer.height,
+        position.y,
+        desired_outer_height,
+        min_outer_height,
+        work.position.y,
+        work.size.height,
+        allow_shrink,
+    );
+    if result.resized {
+        let target_inner_height = result.target_outer_height.saturating_sub(frame_height).max(1);
+        window
+            .set_size(Size::Physical(PhysicalSize::new(
+                inner.width.max(1),
+                target_inner_height,
+            )))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(result)
 }
 
 fn configure_translation_window(window: &WebviewWindow) -> Result<(), String> {
@@ -599,6 +774,42 @@ fn configure_translation_window(window: &WebviewWindow) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     window.set_resizable(true).map_err(|error| error.to_string())?;
     window.set_minimizable(true).map_err(|error| error.to_string())
+}
+
+fn publish_provider_stream(
+    app: &AppHandle,
+    request_id: u64,
+    provider_id: &str,
+    model: &str,
+    revision: u64,
+    update: StreamUpdate,
+) {
+    let translation = match update {
+        StreamUpdate::Text(text) => Some(text),
+        StreamUpdate::Reset => None,
+    };
+    let stream_seq = {
+        let latest = app.state::<LatestTranslation>();
+        let mut latest = latest.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(batch) = latest.as_mut().filter(|batch| batch.request_id == request_id) else {
+            return;
+        };
+        let Some(seq) = batch.apply_model_stream(provider_id, model, revision, translation.clone()) else {
+            return;
+        };
+        seq
+    };
+    let payload = TranslationStreamUpdate {
+        request_id,
+        provider_id: provider_id.to_string(),
+        model: model.to_string(),
+        revision,
+        stream_seq,
+        translation,
+    };
+    if let Err(error) = app.emit("translation-stream", payload) {
+        eprintln!("Streaming translation update emission failed: {error}");
+    }
 }
 
 fn publish_provider_result(
@@ -661,7 +872,7 @@ async fn translate_and_display(
                     let models = match requested_model.as_ref() {
                         Some(model) if config.models.contains(model) => vec![model.clone()],
                         Some(model) => {
-                            errors.push(ProviderTranslation { target_language, revision: 0, provider_id: provider, model: model.clone(), translation: None, error: Some("所选模型未配置，请重新选择。".into()) });
+                            errors.push(ProviderTranslation { target_language, revision: 0, provider_id: provider, model: model.clone(), translation: None, error: Some("所选模型未配置，请重新选择。".into()), streaming: false, stream_seq: 0 });
                             continue;
                         }
                         None => config.models.clone(),
@@ -670,7 +881,7 @@ async fn translate_and_display(
                 }
                 Err(error) => {
                     errors.push(ProviderTranslation { target_language, revision: 0, provider_id: provider,
-                        model: requested_model.clone().unwrap_or_default(), translation: None, error: Some(error) });
+                        model: requested_model.clone().unwrap_or_default(), translation: None, error: Some(error), streaming: false, stream_seq: 0 });
                 }
             }
         }
@@ -679,7 +890,7 @@ async fn translate_and_display(
     initial_results.extend(targets.iter().map(|(provider, model, _)| ProviderTranslation {
         target_language,
         revision: 0,
-        provider_id: provider.clone(), model: model.clone(), translation: None, error: None,
+        provider_id: provider.clone(), model: model.clone(), translation: None, error: None, streaming: true, stream_seq: 0,
     }));
     let pending_result = TranslationBatch { source: source.clone(), target_language, request_id, results: initial_results };
     {
@@ -694,8 +905,20 @@ async fn translate_and_display(
     configure_translation_window(&window)?;
     let appearance = current_window_appearance(&app);
     configure_standard_window_frame(&window, appearance.dark, appearance.follow_system)?;
-    if let Some(placement) = float_placement {
-        position_translation_window(&window, placement)?;
+    let initial_bounds = float_placement.map(|placement| {
+        (
+            placement,
+            compute_initial_translation_window_bounds(
+                &window,
+                placement,
+                &source,
+                targets.len(),
+                &request_preferences,
+            ),
+        )
+    });
+    if let Some((placement, (logical_width, logical_height))) = initial_bounds {
+        apply_translation_window_bounds(&window, placement, logical_width, logical_height)?;
     }
     window.unminimize().map_err(|error| error.to_string())?;
     window.show().map_err(|error| error.to_string())?;
@@ -706,9 +929,9 @@ async fn translate_and_display(
     // Re-apply after showing: some Windows/WebView2 combinations adjust the
     // frame when the window becomes visible, which can move it away from the
     // float. Keeping the second application makes the side-of-button position
-    // deterministic.
-    if let Some(placement) = float_placement {
-        position_translation_window(&window, placement)?;
+    // and content-fitted height deterministic.
+    if let Some((placement, (logical_width, logical_height))) = initial_bounds {
+        apply_translation_window_bounds(&window, placement, logical_width, logical_height)?;
     }
     app.emit("translation-started", &pending_result).map_err(|error| error.to_string())?;
 
@@ -723,14 +946,22 @@ async fn translate_and_display(
         let permits = app.state::<translation_runtime::TranslationRuntime>().permits.clone();
         let task = tokio::spawn(async move {
             let _permit = permits.acquire_owned().await.map_err(|error| error.to_string())?;
-            let result = match request_translation_with_config(
+            let stream_app = task_app.clone();
+            let stream_provider = task_provider.clone();
+            let stream_model = task_model.clone();
+            let result = match request_translation_with_config_streaming(
                 task_provider, task_model, request_text, task_preferences, config, target_language,
+                move |update| {
+                    publish_provider_stream(&stream_app, request_id, &stream_provider, &stream_model, 0, update);
+                },
             ).await {
                 Ok(result) => result,
                 Err(error) => ProviderTranslation {
                     target_language,
                     revision: 0,
                     provider_id: provider, model, translation: None, error: Some(error),
+                    streaming: false,
+                    stream_seq: 0,
                 },
             };
             publish_provider_result(&task_app, request_id, &result);
@@ -743,7 +974,7 @@ async fn translate_and_display(
         match task.await {
             Ok(Ok(_)) => {},
             Ok(Err(error)) => {
-                let result = ProviderTranslation { target_language, revision: 0, provider_id: provider, model, translation: None, error: Some(error) };
+                let result = ProviderTranslation { target_language, revision: 0, provider_id: provider, model, translation: None, error: Some(error), streaming: false, stream_seq: 0 };
                 publish_provider_result(&app, request_id, &result);
             },
             Err(error) if error.is_cancelled() => {
@@ -753,7 +984,7 @@ async fn translate_and_display(
                 }
             },
             Err(error) => {
-                let result = ProviderTranslation { target_language, revision: 0, provider_id: provider, model, translation: None, error: Some(format!("翻译任务失败：{error}")) };
+                let result = ProviderTranslation { target_language, revision: 0, provider_id: provider, model, translation: None, error: Some(format!("翻译任务失败：{error}")), streaming: false, stream_seq: 0 };
                 publish_provider_result(&app, request_id, &result);
             },
         }
@@ -811,10 +1042,18 @@ async fn retranslate_model_with_target(app: AppHandle, request_id: u64, provider
     let preferences = current_preferences(&app);
     let permits = app.state::<translation_runtime::TranslationRuntime>().permits.clone();
     let identity = (provider.clone(), model.clone());
+    let stream_app = app.clone();
     let task = tokio::spawn(async move {
         let _permit = permits.acquire_owned().await.map_err(|error| error.to_string())?;
-        let mut result = request_translation_with_config(provider.clone(), model.clone(), source, preferences, config, target_language).await
-            .unwrap_or_else(|error| ProviderTranslation { target_language, revision: 0, provider_id: provider, model, translation: None, error: Some(error) });
+        let stream_provider = provider.clone();
+        let stream_model = model.clone();
+        let mut result = request_translation_with_config_streaming(
+            provider.clone(), model.clone(), source, preferences, config, target_language,
+            move |update| {
+                publish_provider_stream(&stream_app, request_id, &stream_provider, &stream_model, revision, update);
+            },
+        ).await
+            .unwrap_or_else(|error| ProviderTranslation { target_language, revision: 0, provider_id: provider, model, translation: None, error: Some(error), streaming: false, stream_seq: 0 });
         result.revision = revision;
         Ok::<_, String>(result)
     });
@@ -824,12 +1063,14 @@ async fn retranslate_model_with_target(app: AppHandle, request_id: u64, provider
         Ok(Err(error)) => ProviderTranslation {
             target_language,
             revision, provider_id: identity.0, model: identity.1, translation: None, error: Some(error),
+            streaming: false, stream_seq: 0,
         },
         Err(error) if error.is_cancelled() => return Err("翻译已被更新的请求替代。".into()),
         Err(error) => ProviderTranslation {
             target_language,
             revision, provider_id: identity.0, model: identity.1, translation: None,
             error: Some(format!("翻译任务失败：{error}")),
+            streaming: false, stream_seq: 0,
         },
     };
     publish_provider_result(&app, request_id, &translated);
@@ -1660,7 +1901,7 @@ async fn translate_selection_float(app: AppHandle) -> Result<(), String> {
             None
         }
     };
-    if let Err(error) = hide_float(&app) {
+    if let Err(error) = hide_float_immediately(&app).await {
         eprintln!("Selection float hide failed before translation: {error}");
     }
     match translate_and_display(app.clone(), text, float_placement, None, None, request_id).await {
@@ -2032,6 +2273,7 @@ pub fn run() {
             set_user_preference,
             hide_window,
             translation_window_ready,
+            fit_translation_window_height,
             minimize_window,
             toggle_maximize_window,
             is_window_maximized,
