@@ -163,6 +163,65 @@ fn cloak_and_hide_hwnd(hwnd: windows::Win32::Foundation::HWND) {
     }
 }
 
+const FLOAT_SUBCLASS_ID: usize = 0x464C_4F54;
+
+fn float_window_style(current: u32) -> u32 {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WS_CAPTION, WS_CLIPCHILDREN, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+        WS_THICKFRAME,
+    };
+    let strip = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0;
+    let add = (WS_POPUP | WS_CLIPCHILDREN).0;
+    (current & !strip) | add
+}
+
+fn float_window_ex_style(current: u32) -> u32 {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+    (current & !WS_EX_APPWINDOW.0) | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0
+}
+
+/// Suppresses default Win32 non-client and background painting on the
+/// transparent selection-float HWND. Clicking the embedded WebView2 child can
+/// still trigger `WM_NCACTIVATE` / `WM_NCPAINT` on the parent window even with
+/// `WS_EX_NOACTIVATE`; letting `DefWindowProcW` handle those messages paints a
+/// legacy opaque frame onto the parent GDI surface behind WebView2, producing a
+/// brief white box around the button until `SW_HIDE`.
+unsafe extern "system" fn float_window_subclass_proc(
+    hwnd: windows::Win32::Foundation::HWND,
+    message: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    subclass_id: usize,
+    _reference_data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::{
+        Foundation::LRESULT,
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass},
+            WindowsAndMessaging::{
+                WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT,
+            },
+        },
+    };
+
+    match message {
+        WM_NCCALCSIZE => return LRESULT(0),
+        WM_NCPAINT => return LRESULT(0),
+        WM_NCACTIVATE => return LRESULT(1),
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_NCDESTROY => {
+            let _ = unsafe {
+                RemoveWindowSubclass(hwnd, Some(float_window_subclass_proc), subclass_id)
+            };
+        }
+        _ => {}
+    }
+
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
 pub(crate) fn shape_float_window_as_round_rect(
     hwnd: windows::Win32::Foundation::HWND,
     scale_factor: f64,
@@ -171,34 +230,46 @@ pub(crate) fn shape_float_window_as_round_rect(
         Foundation::RECT,
         Graphics::{
             Dwm::{
-                DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
-                DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
-                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+                DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+                DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
             },
             Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn},
         },
-        UI::WindowsAndMessaging::{
-            GetClientRect, GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE,
-            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, WINDOW_EX_STYLE,
-            WINDOW_STYLE, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
-            WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+        UI::{
+            Shell::SetWindowSubclass,
+            WindowsAndMessaging::{
+                GetClientRect, GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE,
+                GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+            },
         },
     };
 
+    if !unsafe {
+        SetWindowSubclass(
+            hwnd,
+            Some(float_window_subclass_proc),
+            FLOAT_SUBCLASS_ID,
+            0,
+        )
+    }
+    .as_bool()
+    {
+        return Err("Could not install the selection-float window subclass.".into());
+    }
+
     // Strip standard window frame bits and mark as a non-activating tool popup.
-    let mut style = WINDOW_STYLE(unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32);
-    style &= !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-    unsafe { SetWindowLongW(hwnd, GWL_STYLE, style.0 as i32) };
+    let style = float_window_style(unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32);
+    unsafe { SetWindowLongW(hwnd, GWL_STYLE, style as i32) };
 
-    let mut ex_style = WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32);
-    ex_style |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-    unsafe { SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style.0 as i32) };
+    let ex_style = float_window_ex_style(unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32);
+    unsafe { SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style as i32) };
 
-    // Disable Windows DWM show/hide transitions, non-client drop shadow, native
-    // corner rounding, and border tint so DWM never leaves a lingering ghost
-    // shadow on hide or double-animates on top of CSS motion on show.
+    // Disable Windows DWM show/hide transitions, native corner rounding, and
+    // border tint so DWM never leaves a lingering ghost shadow on hide or
+    // double-animates on top of CSS motion on show. Avoid DWMNCRP_DISABLED,
+    // which causes UxTheme to fall back to painting an opaque legacy frame on
+    // non-client activation messages.
     let disable_transitions = 1i32;
-    let nc_policy = DWMNCRP_DISABLED;
     let corner_preference = DWMWCP_DONOTROUND;
     let border_color = DWMWA_COLOR_NONE;
     unsafe {
@@ -207,12 +278,6 @@ pub(crate) fn shape_float_window_as_round_rect(
             DWMWA_TRANSITIONS_FORCEDISABLED,
             std::ptr::from_ref(&disable_transitions).cast(),
             std::mem::size_of::<i32>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_NCRENDERING_POLICY,
-            std::ptr::from_ref(&nc_policy).cast(),
-            std::mem::size_of_val(&nc_policy) as u32,
         );
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -542,5 +607,32 @@ mod tests {
         assert_eq!(pos.x, -39 - 690 - 18);
         // Clamped upward so bottom touches 1040 cleanly.
         assert_eq!(pos.y, 1040 - 360);
+    }
+
+    #[test]
+    fn float_window_styles_use_frameless_popup_and_non_activating_tool_bits() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_CAPTION, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+            WS_THICKFRAME,
+        };
+
+        let initial_style =
+            (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPSIBLINGS).0;
+        let styled = float_window_style(initial_style);
+        assert_ne!(styled & WS_POPUP.0, 0);
+        assert_ne!(styled & WS_CLIPCHILDREN.0, 0);
+        assert_ne!(styled & WS_CLIPSIBLINGS.0, 0);
+        assert_eq!(
+            styled & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0,
+            0
+        );
+
+        let initial_ex = (WS_EX_APPWINDOW | WS_EX_TOPMOST).0;
+        let ex_styled = float_window_ex_style(initial_ex);
+        assert_eq!(ex_styled & WS_EX_APPWINDOW.0, 0);
+        assert_ne!(ex_styled & WS_EX_TOOLWINDOW.0, 0);
+        assert_ne!(ex_styled & WS_EX_NOACTIVATE.0, 0);
+        assert_ne!(ex_styled & WS_EX_TOPMOST.0, 0);
     }
 }

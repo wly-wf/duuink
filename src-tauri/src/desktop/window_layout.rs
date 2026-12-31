@@ -1,6 +1,17 @@
-//! Keep resizable desktop windows inside the current monitor's usable work area.
+//! Keep resizable desktop windows inside the current monitor's usable work area
+//! and manage content-aware bounds for the floating translation window.
 use serde::Serialize;
-use tauri::{LogicalSize, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{LogicalSize, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
+
+use crate::{
+    config::UserPreferences,
+    selection::float_window::{translation_window_position, FloatPlacement},
+};
+
+pub(crate) const TRANSLATION_WINDOW_WIDTH: f64 = 460.0;
+pub(crate) const TRANSLATION_WINDOW_MIN_WIDTH: f64 = 360.0;
+pub(crate) const TRANSLATION_WINDOW_MIN_HEIGHT: f64 = 220.0;
+pub(crate) const QUICK_TRANSLATE_MIN_HEIGHT: f64 = 380.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,6 +210,171 @@ pub(crate) fn fit_resizable_window(
     window
         .set_position(PhysicalPosition::new(x, y))
         .map_err(|e| e.to_string())
+}
+
+pub(crate) fn resolve_translation_window_logical_width(
+    window: &WebviewWindow,
+    placement: FloatPlacement,
+) -> f64 {
+    let work_logical_width = (f64::from(placement.work_width) / placement.scale_factor.max(0.1))
+        .floor()
+        .max(1.0);
+    let current_logical_width = window
+        .inner_size()
+        .ok()
+        .filter(|size| size.width > 0)
+        .and_then(|size| {
+            let scale = window.scale_factor().ok().filter(|s| *s > 0.1)?;
+            Some(f64::from(size.width) / scale)
+        })
+        .unwrap_or(TRANSLATION_WINDOW_WIDTH);
+    let effective_min = TRANSLATION_WINDOW_MIN_WIDTH.min(work_logical_width).max(1.0);
+    current_logical_width.clamp(effective_min, work_logical_width)
+}
+
+pub(crate) fn apply_translation_window_bounds(
+    window: &WebviewWindow,
+    placement: FloatPlacement,
+    logical_width: f64,
+    logical_height: f64,
+) -> Result<(), String> {
+    let scale = placement.scale_factor.max(0.1);
+    let (frame_width, frame_height) = match (window.outer_size(), window.inner_size()) {
+        (Ok(outer), Ok(inner)) if outer.width > 0 && outer.height > 0 => (
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        ),
+        _ => (0, 0),
+    };
+    let target_outer_width = ((logical_width * scale).round().max(1.0) as u32 + frame_width)
+        .min(placement.work_width.max(1));
+    let target_outer_height = ((logical_height * scale).round().max(1.0) as u32 + frame_height)
+        .min(placement.work_height.max(1));
+    let target_inner_width = target_outer_width.saturating_sub(frame_width).max(1);
+    let target_inner_height = target_outer_height.saturating_sub(frame_height).max(1);
+    let position = translation_window_position(placement, target_outer_width, target_outer_height);
+    window
+        .set_size(Size::Physical(PhysicalSize::new(
+            target_inner_width,
+            target_inner_height,
+        )))
+        .map_err(|error| error.to_string())?;
+    window
+        .set_position(Position::Physical(PhysicalPosition::new(position.x, position.y)))
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn compute_initial_translation_window_bounds(
+    window: &WebviewWindow,
+    placement: FloatPlacement,
+    source: &str,
+    provider_count: usize,
+    preferences: &UserPreferences,
+) -> (f64, f64) {
+    let scale = placement.scale_factor.max(0.1);
+    let work_logical_height = (f64::from(placement.work_height) / scale).floor().max(1.0);
+    let logical_width = resolve_translation_window_logical_width(window, placement);
+    let logical_height = estimate_initial_translation_window_height(
+        source,
+        provider_count,
+        preferences.source_font_size,
+        preferences.translation_font_size,
+        logical_width,
+        TRANSLATION_WINDOW_MIN_HEIGHT,
+        work_logical_height,
+    );
+    (logical_width, logical_height)
+}
+
+/// Computes a compact fallback translation window position from the float
+/// placement (used when showing a float-triggered error state).
+pub(crate) fn position_translation_window(
+    window: &WebviewWindow,
+    placement: FloatPlacement,
+) -> Result<(), String> {
+    let logical_width = resolve_translation_window_logical_width(window, placement);
+    apply_translation_window_bounds(
+        window,
+        placement,
+        logical_width,
+        TRANSLATION_WINDOW_MIN_HEIGHT.max(240.0),
+    )
+}
+
+pub(crate) fn ensure_quick_translate_window_height(window: &WebviewWindow) {
+    let Ok(inner) = window.inner_size() else {
+        return;
+    };
+    let Ok(scale) = window.scale_factor() else {
+        return;
+    };
+    if scale <= 0.1 || f64::from(inner.height) / scale >= QUICK_TRANSLATE_MIN_HEIGHT - 1.0 {
+        return;
+    }
+    let current_width = (f64::from(inner.width) / scale).max(TRANSLATION_WINDOW_MIN_WIDTH);
+    let _ = fit_resizable_window(
+        window,
+        current_width,
+        QUICK_TRANSLATE_MIN_HEIGHT,
+        TRANSLATION_WINDOW_MIN_WIDTH,
+        TRANSLATION_WINDOW_MIN_HEIGHT,
+        false,
+    );
+}
+
+pub(crate) fn fit_translation_window_height_for_window(
+    window: &WebviewWindow,
+    desired_logical_height: f64,
+    allow_shrink: bool,
+) -> Result<HeightFitResult, String> {
+    if !desired_logical_height.is_finite() || desired_logical_height <= 0.0 {
+        return Ok(HeightFitResult {
+            resized: false,
+            reached_bottom: false,
+            target_outer_height: 0,
+        });
+    }
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        return Ok(HeightFitResult {
+            resized: false,
+            reached_bottom: false,
+            target_outer_height: 0,
+        });
+    }
+    let monitor = window
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+        .or(window.primary_monitor().map_err(|error| error.to_string())?)
+        .ok_or_else(|| "No monitor is available for the translation window.".to_string())?;
+    let work = monitor.work_area();
+    let scale = monitor.scale_factor().max(0.1);
+    let position = window.outer_position().map_err(|error| error.to_string())?;
+    let outer = window.outer_size().map_err(|error| error.to_string())?;
+    let inner = window.inner_size().map_err(|error| error.to_string())?;
+    let frame_height = outer.height.saturating_sub(inner.height);
+    let desired_outer_height = (desired_logical_height * scale).round().max(1.0) as u32 + frame_height;
+    let min_outer_height =
+        (TRANSLATION_WINDOW_MIN_HEIGHT * scale).round().max(1.0) as u32 + frame_height;
+
+    let result = compute_downward_fit_height(
+        outer.height,
+        position.y,
+        desired_outer_height,
+        min_outer_height,
+        work.position.y,
+        work.size.height,
+        allow_shrink,
+    );
+    if result.resized {
+        let target_inner_height = result.target_outer_height.saturating_sub(frame_height).max(1);
+        window
+            .set_size(Size::Physical(PhysicalSize::new(
+                inner.width.max(1),
+                target_inner_height,
+            )))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

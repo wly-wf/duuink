@@ -123,8 +123,7 @@ async fn read_bounded(mut response: Response, limit: usize) -> Result<Vec<u8>, R
     Ok(bytes)
 }
 
-pub(crate) async fn read_json(response: Response) -> Result<serde_json::Value, ReadError> {
-    let bytes = read_bounded(response, JSON_LIMIT).await?;
+pub(crate) fn parse_json_bytes(bytes: &[u8]) -> Result<serde_json::Value, ReadError> {
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Err(ReadError {
             message: "接口返回了空响应体，服务可能正忙或连接被提前中断，请稍后重试。".to_string(),
@@ -136,8 +135,13 @@ pub(crate) async fn read_json(response: Response) -> Result<serde_json::Value, R
             "接口返回了未预期的 gzip 压缩响应，请检查代理或网关配置。",
         ));
     }
-    serde_json::from_slice(&bytes)
+    serde_json::from_slice(bytes)
         .map_err(|error| ReadError::non_retryable(format!("接口未返回有效的 JSON 响应：{error}")))
+}
+
+pub(crate) async fn read_json(response: Response) -> Result<serde_json::Value, ReadError> {
+    let bytes = read_bounded(response, JSON_LIMIT).await?;
+    parse_json_bytes(&bytes)
 }
 
 pub(crate) async fn error_detail(mut response: Response) -> String {

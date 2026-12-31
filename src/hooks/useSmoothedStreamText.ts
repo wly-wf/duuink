@@ -3,11 +3,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 // Pacing constants for smooth streaming reveal (weighted character units per second).
 // CJK characters weigh 1.0 (~24 chars/sec ≈ 42ms/char), Latin characters weigh 0.48
 // (~50 chars/sec ≈ 20ms/char), and whitespace weighs 0.25.
-export const BASE_UNITS_PER_SECOND = 24;
-export const SOFT_BACKLOG_UNITS = 24;
-export const BACKLOG_CATCHUP_FACTOR = 0.45;
-export const MAX_UNITS_PER_SECOND = 100;
-export const MAX_FRAME_DELTA_MS = 50;
+const BASE_UNITS_PER_SECOND = 24;
+const SOFT_BACKLOG_UNITS = 24;
+const BACKLOG_CATCHUP_FACTOR = 0.45;
+const MAX_UNITS_PER_SECOND = 100;
+const MAX_FRAME_DELTA_MS = 50;
 
 const CJK_FULLWIDTH_RE =
   /[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/;
@@ -171,7 +171,7 @@ export function useSmoothedStreamText(
         }
       }
 
-      if (!cancelled) {
+      if (!cancelled && nextCount < targetCharsRef.current.length) {
         frameId = window.requestAnimationFrame(step);
       }
     };

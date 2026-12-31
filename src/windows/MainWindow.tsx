@@ -1,7 +1,6 @@
-import { Check, ChevronDown, Copy, Languages, Loader2, Scan } from "lucide-react";
+import { Loader2, Scan } from "lucide-react";
 import { applyTranslationStreamUpdate, mergeTranslationSnapshot } from "../lib/translationSnapshots";
-import { useSmoothedStreamText } from "../hooks/useSmoothedStreamText";
-import type { ProviderTranslationResult, SettingsProvider, TargetLanguage } from "../lib/providerCatalog";
+import type { TargetLanguage } from "../lib/providerCatalog";
 import type { ProviderId } from "../lib/providerTypes";
 import { isTauriDesktop, nativeInvoke, useUserPreferences } from "../hooks/useUserPreferences";
 import { useEffect, useRef, useState } from "react";
@@ -22,12 +21,10 @@ import {
   orderedProviderIds,
   orderProviderResults,
   containsCjk,
-  translationLanguageClass,
   normalizeSourceText,
 } from "../lib/providerCatalog";
 import {
   BrandMark,
-  ProviderIcon,
   ModelPicker,
   preferenceNoticeMessage,
   Icon,
@@ -35,8 +32,9 @@ import {
   ExpandableText,
   QuickTranslateIcon,
   ReturnToFloatIcon,
-  ModelRefreshIcon,
 } from "../components/sharedUI";
+import { TranslationProviderCard } from "../components/translation/TranslationProviderCard";
+import { useAdaptiveTranslationWindow } from "../hooks/useAdaptiveTranslationWindow";
 import { useWindowDrag } from "../hooks/useWindowDrag";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -45,210 +43,49 @@ import { Separator } from "@/components/ui/separator";
 import { ActionTooltip, TooltipProvider } from "@/components/ui/tooltip";
 
 type ProviderSummary = { providerId: ProviderId; vendorName: string; models: string[]; error: string | null };
-type HeightFitResult = { resized: boolean; reachedBottom: boolean; targetOuterHeight: number };
 
-const WINDOW_FRAME_AND_BORDER_VERTICAL_PX = 22;
-const WINDOW_HEIGHT_SAFETY_BUFFER_PX = 2;
-const QUICK_TRANSLATE_COMFORT_HEIGHT_PX = 380;
-
-interface TranslationProviderCardProps {
-  requestId?: number;
-  source: string;
-  providerResult: ProviderTranslationResult;
-  provider: SettingsProvider;
-  resultKey: string;
-  isOpen: boolean;
-  targetLanguage: TargetLanguage;
-  loading: boolean;
-  switching: boolean;
-  refreshing: boolean;
-  isCopied: boolean;
-  translationFontSize: number;
-  onCardElement?: (element: HTMLElement | null) => void;
-  onVisualStreamingChange?: (resultKey: string, streaming: boolean) => void;
-  onExpandChange?: (expanded: boolean) => void;
-  onToggleOpen: () => void;
-  onCopy: () => void;
-  onSwitchTarget: () => void;
-  onRefresh: () => void;
+async function writeClipboardText(content: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(content);
+    return;
+  }
+  const area = document.createElement("textarea");
+  area.value = content;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  document.execCommand("copy");
+  document.body.removeChild(area);
 }
 
-function TranslationProviderCard({
-  requestId,
-  source,
-  providerResult,
-  provider,
-  resultKey,
-  isOpen,
-  targetLanguage,
-  loading,
-  switching,
-  refreshing,
-  isCopied,
-  translationFontSize,
-  onCardElement,
-  onVisualStreamingChange,
-  onExpandChange,
-  onToggleOpen,
-  onCopy,
-  onSwitchTarget,
-  onRefresh,
-}: TranslationProviderCardProps) {
-  const isStreaming = Boolean(providerResult.streaming);
-  const revealKey = `${requestId ?? 0}:${providerResult.revision ?? 0}`;
-  const { displayedText, isRevealing } = useSmoothedStreamText(providerResult.translation ?? null, isStreaming, revealKey);
-  const isVisuallyStreaming = isStreaming || isRevealing;
-  const directionLabel = `当前译为${targetLanguage === "zh" ? "中文" : "英文"}，切换为${targetLanguage === "zh" ? "英文" : "中文"}（仅此模型）`;
-
-  useEffect(() => {
-    onVisualStreamingChange?.(resultKey, isVisuallyStreaming);
-    return () => onVisualStreamingChange?.(resultKey, false);
-  }, [resultKey, isVisuallyStreaming, onVisualStreamingChange]);
-
-  return (
-    <article
-      ref={onCardElement}
-      className={cn(
-        "provider-card is-active overflow-hidden rounded-[11px] border border-border-strong/65 bg-card shadow-[var(--shadow-card)] transition-[border-color] duration-150 hover:border-border-strong",
-        isOpen && "is-open",
-      )}
-      key={resultKey}
-    >
-      <div
-        className={cn(
-          "provider-card-header flex items-center justify-between gap-1 bg-card px-3",
-          isOpen ? "pb-1.5 pt-2.5" : "py-2.5",
-        )}
-      >
-        <button
-          type="button"
-          className="provider-header -ml-1 flex min-w-0 flex-1 items-center gap-2 rounded-[6px] px-1 py-0.5 text-left text-foreground/78 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35"
-          onClick={onToggleOpen}
-          aria-expanded={isOpen}
-        >
-          <ProviderIcon provider={provider} size="xs" />
-          <span className="provider-heading min-w-0 flex-1 truncate">
-            <strong className="block truncate text-xs font-medium text-foreground/78">
-              {provider.model}/{provider.vendor}
-            </strong>
-          </span>
-        </button>
-        {providerResult.translation && !isVisuallyStreaming && (
-          <ActionTooltip label={isCopied ? "已复制" : "复制译文"}>
-            <button
-              className={cn(
-                "provider-copy-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] transition-[color,background-color,transform] duration-120 active:scale-90",
-                isCopied
-                  ? "bg-emerald-500/12 text-emerald-700 ring-1 ring-inset ring-emerald-500/20 dark:text-emerald-400"
-                  : "text-foreground/68 hover:bg-accent hover:text-foreground",
-              )}
-              type="button"
-              aria-label={isCopied ? "已复制译文" : `复制 ${provider.vendor} 的 ${provider.model} 译文`}
-              onClick={onCopy}
-            >
-              {isCopied ? (
-                <Check className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-              ) : (
-                <Copy className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
-              )}
-            </button>
-          </ActionTooltip>
-        )}
-        <ActionTooltip label={switching ? "正在切换翻译方向…" : directionLabel}>
-          <button
-            className="provider-direction-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-foreground/68 transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90 disabled:pointer-events-none disabled:opacity-35"
-            type="button"
-            aria-label={`${provider.vendor} 的 ${provider.model}：${directionLabel}`}
-            aria-busy={switching}
-            disabled={switching || !requestId}
-            onClick={onSwitchTarget}
-          >
-            <Languages
-              className={cn("size-3.5", switching && "animate-pulse text-foreground")}
-              strokeWidth={1.6}
-              aria-hidden="true"
-            />
-          </button>
-        </ActionTooltip>
-        <ActionTooltip label="重新翻译">
-          <button
-            className="provider-refresh-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-foreground/68 transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90 disabled:pointer-events-none disabled:opacity-35"
-            type="button"
-            onClick={onRefresh}
-            disabled={isVisuallyStreaming || (!providerResult.translation && !providerResult.error) || refreshing}
-            aria-label={`重新翻译 ${provider.vendor} 的 ${provider.model}`}
-          >
-            <span className={cn(refreshing && "animate-spin")}>
-              <ModelRefreshIcon />
-            </span>
-          </button>
-        </ActionTooltip>
-        <button
-          className="provider-collapse-button inline-grid size-6 shrink-0 place-items-center rounded-[6px] text-foreground/68 transition-[color,background-color,transform] duration-120 hover:bg-accent hover:text-foreground active:scale-90"
-          type="button"
-          onClick={onToggleOpen}
-          aria-label={`${isOpen ? "收起" : "展开"} ${provider.vendor} 的 ${provider.model}`}
-          aria-expanded={isOpen}
-        >
-          <ChevronDown
-            className={cn("size-3.5 transition-transform duration-150 ease-[var(--ease-spring)]", !isOpen && "-rotate-90")}
-            strokeWidth={1.6}
-            aria-hidden="true"
-          />
-        </button>
+function TranslationNotice({
+  notice,
+  className,
+  onOpenError,
+}: {
+  notice: string;
+  className: string;
+  onOpenError: (message: string) => void;
+}) {
+  if (notice === NO_ENABLED_PROVIDER_NOTICE) {
+    return (
+      <div className={className}>
+        <ProviderSetupNotice onOpenError={onOpenError} />
       </div>
-
-      {isOpen && (
-        <div
-          className="provider-body px-3 pb-3 pt-0.5"
-          aria-busy={isVisuallyStreaming || (!providerResult.translation && !providerResult.error && loading)}
-        >
-          <div className="text-line translation-line">
-            {displayedText ? (
-              <div
-                className={cn("translation-reveal", isVisuallyStreaming && "is-streaming")}
-                key={revealKey}
-              >
-                <div className="translation-reveal-inner">
-                  <ExpandableText
-                    kind="translation"
-                    text={displayedText}
-                    textClassName={translationLanguageClass(source, targetLanguage)}
-                    lang={targetLanguage === "en" ? "en-US" : "zh-CN"}
-                    fontSize={translationFontSize}
-                    streaming={isVisuallyStreaming}
-                    resetKey={revealKey}
-                    onToggleExpand={onExpandChange}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div
-                className={cn(
-                  "provider-placeholder flex items-center gap-2 text-[13px]",
-                  providerResult.error ? "text-destructive" : "text-foreground/70",
-                )}
-                role="status"
-                aria-live="polite"
-              >
-                {!providerResult.error && loading ? (
-                  <Loader2 className="size-3.5 shrink-0 animate-spin text-foreground/68" strokeWidth={1.6} aria-hidden="true" />
-                ) : (
-                  <span
-                    className={cn(
-                      "placeholder-dot inline-block size-1.5 shrink-0 rounded-full",
-                      providerResult.error ? "bg-destructive" : "bg-foreground/45",
-                    )}
-                    aria-hidden="true"
-                  />
-                )}
-                <span>{providerResult.error ?? (loading ? "翻译中…" : "翻译失败")}</span>
-              </div>
-            )}
-          </div>
-        </div>
+    );
+  }
+  return (
+    <p
+      className={cn(
+        "notice rounded-[10px] border border-border-strong/65 bg-surface-subtle px-3.5 py-2.5 text-xs text-foreground/75",
+        className,
       )}
-    </article>
+      role="status"
+    >
+      {notice}
+    </p>
   );
 }
 
@@ -299,36 +136,27 @@ export function MainWindow() {
   const headerRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLElement>(null);
   const resultFlowRef = useRef<HTMLDivElement>(null);
-  const cardElementsRef = useRef(new Map<string, HTMLElement>());
-  const manualResizedRef = useRef(false);
-  const autoHeightInFlightRef = useRef(false);
-  const queuedAutoHeightRef = useRef<{ height: number; allowShrink: boolean } | null>(null);
-  const lastAutoHeightRef = useRef<number | null>(null);
-  const reachedBottomRef = useRef(false);
-  const pendingUserCollapseShrinkRef = useRef(false);
-  const userScrollPausedRef = useRef(false);
-  const followCardKeyRef = useRef<string | null>(null);
-  const lastProgrammaticScrollTopRef = useRef(0);
-  const programmaticScrollUntilRef = useRef(0);
-  const [visuallyStreamingKeys, setVisuallyStreamingKeys] = useState<string[]>([]);
-  const [collapseShrinkTick, setCollapseShrinkTick] = useState(0);
-  const isAnyVisuallyStreaming = loading || visuallyStreamingKeys.length > 0;
   providerOrderRef.current = providerOrder;
 
-  const handleVisualStreamingChange = useRef((resultKey: string, streaming: boolean) => {
-    setVisuallyStreamingKeys((current) => {
-      const has = current.includes(resultKey);
-      if (streaming && !has) return [...current, resultKey];
-      if (!streaming && has) return current.filter((key) => key !== resultKey);
-      return current;
-    });
-  }).current;
-
-  function requestUserCollapseShrink() {
-    if (manualResizedRef.current) return;
-    pendingUserCollapseShrinkRef.current = true;
-    setCollapseShrinkTick((tick) => tick + 1);
-  }
+  const {
+    handleVisualStreamingChange,
+    requestUserCollapseShrink,
+    resetForNewBatch,
+    followCard,
+    getCardRefCallback,
+  } = useAdaptiveTranslationWindow({
+    headerRef,
+    contentRef,
+    resultFlowRef,
+    result,
+    loading,
+    quickTranslateVisible,
+    screenshotPhase,
+    expandedProviderIds,
+    notice,
+    sourceFontSize,
+    translationFontSize,
+  });
 
   useEffect(() => {
     if (!isTauriDesktop()) return;
@@ -402,231 +230,6 @@ export function MainWindow() {
     };
   }, [keepOnTop]);
 
-  useEffect(() => {
-    const onManualResize = () => {
-      manualResizedRef.current = true;
-      queuedAutoHeightRef.current = null;
-    };
-    window.addEventListener("window-manual-resize", onManualResize);
-    let disposed = false;
-    let unlistenMoved: (() => void) | undefined;
-    if (isTauriDesktop()) {
-      const windowHandle = getCurrentWindow() as ReturnType<typeof getCurrentWindow> & {
-        onMoved?: (handler: () => void) => Promise<() => void>;
-      };
-      if (typeof windowHandle.onMoved === "function") {
-        void windowHandle
-          .onMoved(() => {
-            if (disposed) return;
-            // Moving the window changes downward headroom to the screen bottom.
-            reachedBottomRef.current = false;
-            lastAutoHeightRef.current = null;
-          })
-          .then((remove) => {
-            if (disposed) remove();
-            else unlistenMoved = remove;
-          })
-          .catch(() => undefined);
-      }
-    }
-    return () => {
-      disposed = true;
-      window.removeEventListener("window-manual-resize", onManualResize);
-      unlistenMoved?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    const content = contentRef.current;
-    if (!content) return;
-    const onWheel = (event: WheelEvent) => {
-      if (event.deltaY < 0) {
-        userScrollPausedRef.current = true;
-      }
-    };
-    const onScroll = () => {
-      const now = performance.now();
-      const maxScrollTop = Math.max(0, content.scrollHeight - content.clientHeight);
-      if (maxScrollTop <= 1) {
-        userScrollPausedRef.current = false;
-        return;
-      }
-      if (now <= programmaticScrollUntilRef.current && Math.abs(content.scrollTop - lastProgrammaticScrollTopRef.current) <= 4) {
-        return;
-      }
-      if (content.scrollTop < lastProgrammaticScrollTopRef.current - 4) {
-        userScrollPausedRef.current = true;
-      } else if (maxScrollTop - content.scrollTop <= 24) {
-        userScrollPausedRef.current = false;
-      }
-    };
-    content.addEventListener("wheel", onWheel, { passive: true });
-    content.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      content.removeEventListener("wheel", onWheel);
-      content.removeEventListener("scroll", onScroll);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isTauriDesktop() || !quickTranslateVisible || manualResizedRef.current) return;
-    void nativeInvoke<HeightFitResult>("fit_translation_window_height", {
-      desiredLogicalHeight: QUICK_TRANSLATE_COMFORT_HEIGHT_PX,
-      allowShrink: false,
-    }).catch(() => undefined);
-  }, [quickTranslateVisible]);
-
-  useEffect(() => {
-    if (!isTauriDesktop() || quickTranslateVisible || screenshotPhase !== "idle" || !result) return;
-    let disposed = false;
-    let frameId: number | null = null;
-
-    const followActiveStreamingScroll = () => {
-      if (disposed || !isAnyVisuallyStreaming || userScrollPausedRef.current) return;
-      const content = contentRef.current;
-      if (!content) return;
-      const maxScrollTop = content.scrollHeight - content.clientHeight;
-      if (maxScrollTop <= 1) return;
-
-      // Always follow only the primary (first) model during batch translation—just
-      // like single-model mode—unless the user explicitly triggered a refresh or
-      // direction switch on another card. Other models continue streaming below so
-      // the user can scroll down to read them at their own pace.
-      const orderedKeys = result.results.map(translationResultKey);
-      const targetKey =
-        followCardKeyRef.current && orderedKeys.includes(followCardKeyRef.current)
-          ? followCardKeyRef.current
-          : orderedKeys[0];
-      if (!targetKey || !expandedProviderIds.includes(targetKey)) return;
-      const isTargetStreaming =
-        visuallyStreamingKeys.includes(targetKey) ||
-        result.results.some((item) => translationResultKey(item) === targetKey && Boolean(item.streaming));
-      if (!isTargetStreaming) return;
-
-      let targetScrollTop = maxScrollTop;
-      const activeCard = cardElementsRef.current.get(targetKey);
-      const isLastCard = orderedKeys[orderedKeys.length - 1] === targetKey;
-      if (activeCard && !isLastCard) {
-        const contentRect = content.getBoundingClientRect();
-        const cardRect = activeCard.getBoundingClientRect();
-        if (cardRect.height > 0 && contentRect.height > 0) {
-          const cardBottomInContent = cardRect.bottom - contentRect.top + content.scrollTop;
-          const desired = cardBottomInContent + 12 - content.clientHeight;
-          targetScrollTop = Math.min(maxScrollTop, Math.max(0, desired));
-        }
-      }
-
-      if (targetScrollTop > content.scrollTop + 1) {
-        lastProgrammaticScrollTopRef.current = targetScrollTop;
-        programmaticScrollUntilRef.current = performance.now() + 90;
-        content.scrollTop = targetScrollTop;
-      }
-    };
-
-    const dispatchFit = (desiredHeight: number, nextAllowShrink: boolean) => {
-      if (disposed || manualResizedRef.current) return;
-      if (
-        !nextAllowShrink &&
-        reachedBottomRef.current &&
-        lastAutoHeightRef.current !== null &&
-        desiredHeight >= lastAutoHeightRef.current
-      ) {
-        followActiveStreamingScroll();
-        return;
-      }
-      if (
-        lastAutoHeightRef.current !== null &&
-        Math.abs(desiredHeight - lastAutoHeightRef.current) < 2 &&
-        (!nextAllowShrink || desiredHeight >= lastAutoHeightRef.current)
-      ) {
-        followActiveStreamingScroll();
-        return;
-      }
-      if (autoHeightInFlightRef.current) {
-        const queued = queuedAutoHeightRef.current;
-        queuedAutoHeightRef.current = {
-          height: desiredHeight,
-          allowShrink: Boolean(queued?.allowShrink || nextAllowShrink),
-        };
-        return;
-      }
-      autoHeightInFlightRef.current = true;
-      lastAutoHeightRef.current = desiredHeight;
-      void nativeInvoke<HeightFitResult>("fit_translation_window_height", {
-        desiredLogicalHeight: desiredHeight,
-        allowShrink: nextAllowShrink,
-      })
-        .then((fitResult) => {
-          if (disposed || !fitResult) return;
-          reachedBottomRef.current = Boolean(fitResult.reachedBottom);
-          if (fitResult.reachedBottom) {
-            followActiveStreamingScroll();
-          }
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          autoHeightInFlightRef.current = false;
-          if (disposed || manualResizedRef.current) {
-            queuedAutoHeightRef.current = null;
-            return;
-          }
-          const pending = queuedAutoHeightRef.current;
-          queuedAutoHeightRef.current = null;
-          if (pending) dispatchFit(pending.height, pending.allowShrink);
-        });
-    };
-
-    const measureAndFit = () => {
-      frameId = null;
-      if (disposed) return;
-      followActiveStreamingScroll();
-      if (manualResizedRef.current) return;
-      const flowElement = resultFlowRef.current;
-      if (!flowElement) return;
-      const flowHeight = flowElement.getBoundingClientRect().height;
-      if (flowHeight <= 0) return;
-      const titlebarHeight = headerRef.current?.getBoundingClientRect().height || 40;
-      const desiredHeight = Math.ceil(
-        WINDOW_FRAME_AND_BORDER_VERTICAL_PX + titlebarHeight + flowHeight + WINDOW_HEIGHT_SAFETY_BUFFER_PX,
-      );
-      // Never shrink automatically during or after streaming; only shrink when the
-      // user explicitly collapses source text or a provider card while idle.
-      const allowShrink = !isAnyVisuallyStreaming && pendingUserCollapseShrinkRef.current;
-      if (allowShrink) {
-        pendingUserCollapseShrinkRef.current = false;
-      }
-      dispatchFit(desiredHeight, allowShrink);
-    };
-
-    const scheduleFit = () => {
-      if (frameId !== null) return;
-      frameId = window.requestAnimationFrame(measureAndFit);
-    };
-
-    scheduleFit();
-    const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleFit);
-    if (resultFlowRef.current) observer?.observe(resultFlowRef.current);
-
-    return () => {
-      disposed = true;
-      if (frameId !== null) window.cancelAnimationFrame(frameId);
-      observer?.disconnect();
-    };
-  }, [
-    result,
-    loading,
-    isAnyVisuallyStreaming,
-    visuallyStreamingKeys,
-    collapseShrinkTick,
-    quickTranslateVisible,
-    screenshotPhase,
-    expandedProviderIds,
-    notice,
-    sourceFontSize,
-    translationFontSize,
-  ]);
-
   useEffect(
     () => () => {
       if (copyFeedbackTimerRef.current !== null) window.clearTimeout(copyFeedbackTimerRef.current);
@@ -672,15 +275,7 @@ export function MainWindow() {
     if (orderedSnapshot.results[0]?.model) setActiveProviderModel(orderedSnapshot.results[0].model);
     setResult(orderedSnapshot);
     if (isNewRequest) {
-      manualResizedRef.current = false;
-      reachedBottomRef.current = false;
-      lastAutoHeightRef.current = null;
-      queuedAutoHeightRef.current = null;
-      pendingUserCollapseShrinkRef.current = false;
-      userScrollPausedRef.current = false;
-      followCardKeyRef.current = orderedSnapshot.results[0] ? translationResultKey(orderedSnapshot.results[0]) : null;
-      lastProgrammaticScrollTopRef.current = 0;
-      if (contentRef.current) contentRef.current.scrollTop = 0;
+      resetForNewBatch(orderedSnapshot.results[0] ? translationResultKey(orderedSnapshot.results[0]) : null);
       setExpandedProviderIds(orderedSnapshot.results.map(translationResultKey));
       setShowQuickTranslate(false);
       setScreenshotPhase("idle");
@@ -900,8 +495,7 @@ export function MainWindow() {
     const row = result.results.find((item) => translationResultKey(item) === resultKey);
     if (!row || directionChangeRequests.current.has(switchKey) || row.targetLanguage === targetLanguage) return;
     const pending = { revision: row.revision ?? 0 };
-    followCardKeyRef.current = resultKey;
-    userScrollPausedRef.current = false;
+    followCard(resultKey);
     directionChangeRequests.current.set(switchKey, pending);
     setSwitchingResultKeys([...directionChangeRequests.current.keys()]);
     setNotice("");
@@ -935,8 +529,7 @@ export function MainWindow() {
     const target = result.results.find((item) => translationResultKey(item) === resultKey);
     if (!target || target.streaming || (!target.translation && !target.error) || refreshingRequests.current.has(refreshKey)) return;
     refreshingRequests.current.add(refreshKey);
-    followCardKeyRef.current = resultKey;
-    userScrollPausedRef.current = false;
+    followCard(resultKey);
     setRefreshingResultKeys([...refreshingRequests.current]);
     setNotice("");
     try {
@@ -948,22 +541,6 @@ export function MainWindow() {
       refreshingRequests.current.delete(refreshKey);
       setRefreshingResultKeys([...refreshingRequests.current]);
     }
-  }
-
-  async function writeClipboardText(content: string) {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(content);
-      return;
-    }
-    const area = document.createElement("textarea");
-    area.value = content;
-    area.setAttribute("readonly", "");
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    document.execCommand("copy");
-    document.body.removeChild(area);
   }
 
   async function copyTranslation(resultKey: string, translation: string) {
@@ -1247,10 +824,7 @@ export function MainWindow() {
                       refreshing={refreshing}
                       isCopied={isCopied}
                       translationFontSize={translationFontSize}
-                      onCardElement={(element) => {
-                        if (element) cardElementsRef.current.set(resultKey, element);
-                        else cardElementsRef.current.delete(resultKey);
-                      }}
+                      onCardElement={getCardRefCallback(resultKey)}
                       onVisualStreamingChange={handleVisualStreamingChange}
                       onExpandChange={(expanded) => {
                         if (!expanded) requestUserCollapseShrink();
@@ -1275,19 +849,7 @@ export function MainWindow() {
                 })}
               </div>
             </div>
-            {notice &&
-              (notice === NO_ENABLED_PROVIDER_NOTICE ? (
-                <div className="mx-1.5 mb-3">
-                  <ProviderSetupNotice onOpenError={setNotice} />
-                </div>
-              ) : (
-                <p
-                  className="notice mx-1.5 mb-3 rounded-[10px] border border-border-strong/65 bg-surface-subtle px-3.5 py-2.5 text-xs text-foreground/75"
-                  role="status"
-                >
-                  {notice}
-                </p>
-              ))}
+            {notice && <TranslationNotice notice={notice} className="mx-1.5 mb-3" onOpenError={setNotice} />}
           </div>
         ) : (
           <div className="floating-empty-state flex flex-1 flex-col items-center justify-center px-6 py-8 text-center">
@@ -1305,19 +867,9 @@ export function MainWindow() {
         )}
         {notice &&
           !(!quickTranslateVisible && screenshotPhase === "idle" && result) &&
-          !(quickTranslateVisible && !hasApiKey && notice === NO_ENABLED_PROVIDER_NOTICE) &&
-          (notice === NO_ENABLED_PROVIDER_NOTICE ? (
-            <div className="mt-3">
-              <ProviderSetupNotice onOpenError={setNotice} />
-            </div>
-          ) : (
-            <p
-              className="notice mt-3 rounded-[10px] border border-border-strong/65 bg-surface-subtle px-3.5 py-2.5 text-xs text-foreground/75"
-              role="status"
-            >
-              {notice}
-            </p>
-          ))}
+          !(quickTranslateVisible && !hasApiKey && notice === NO_ENABLED_PROVIDER_NOTICE) && (
+            <TranslationNotice notice={notice} className="mt-3" onOpenError={setNotice} />
+          )}
         </section>
       </main>
       </div>

@@ -22,8 +22,10 @@ use desktop::{
         initialize_tray_icon, refresh_tray_auto_selection, sync_tray_icon_theme,
     },
     window_layout::{
-        compute_downward_fit_height, estimate_initial_translation_window_height,
-        fit_resizable_window, HeightFitResult,
+        apply_translation_window_bounds, compute_initial_translation_window_bounds,
+        ensure_quick_translate_window_height, fit_resizable_window,
+        fit_translation_window_height_for_window, position_translation_window, HeightFitResult,
+        TRANSLATION_WINDOW_MIN_HEIGHT, TRANSLATION_WINDOW_MIN_WIDTH,
     },
 };
 #[cfg(test)]
@@ -33,8 +35,8 @@ use selection::{
     float_window::{
         capture_float_placement, current_visibility_snapshot, finish_hide_float_native,
         handle_scale_factor_changed as handle_float_scale_factor_changed, hide_float,
-        hide_float_immediately, shape_float_window_as_round_rect, show_float,
-        translation_window_position, FloatPlacement, FloatVisibilitySnapshot, FLOAT_SIZE,
+        hide_float_immediately, shape_float_window_as_round_rect, show_float, FloatPlacement,
+        FloatVisibilitySnapshot, FLOAT_SIZE,
     },
     mouse_hook,
     state::{self as selection_state, SelectionController, StateChange},
@@ -42,7 +44,7 @@ use selection::{
 };
 #[cfg(test)]
 use selection::{
-    float_window::{clamp_float_position, physical_float_metric},
+    float_window::{clamp_float_position, physical_float_metric, translation_window_position},
     state::Anchor,
 };
 #[cfg(test)]
@@ -67,7 +69,7 @@ use std::{
 use tauri::{
     window::Color,
     webview::PageLoadEvent,
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, Size, Theme, WebviewUrl,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position, Size, Theme, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder,
 };
 #[cfg(test)]
@@ -75,10 +77,6 @@ use tauri::tray::{MouseButton, MouseButtonState};
 
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 const THINKING_DISABLED: &str = "disabled";
-const TRANSLATION_WINDOW_WIDTH: f64 = 460.0;
-const TRANSLATION_WINDOW_MIN_WIDTH: f64 = 360.0;
-const TRANSLATION_WINDOW_MIN_HEIGHT: f64 = 220.0;
-const QUICK_TRANSLATE_MIN_HEIGHT: f64 = 380.0;
 const SETTINGS_WINDOW_WIDTH: f64 = 960.0;
 const SETTINGS_WINDOW_HEIGHT: f64 = 680.0;
 const SETTINGS_WINDOW_MIN_WIDTH: f64 = 640.0;
@@ -608,105 +606,6 @@ fn next_translation_request_id() -> u64 {
     NEXT_TRANSLATION_REQUEST_ID.fetch_add(1, Ordering::Relaxed) + 1
 }
 
-fn resolve_translation_window_logical_width(window: &WebviewWindow, placement: FloatPlacement) -> f64 {
-    let work_logical_width = (f64::from(placement.work_width) / placement.scale_factor.max(0.1))
-        .floor()
-        .max(1.0);
-    let current_logical_width = window
-        .inner_size()
-        .ok()
-        .filter(|size| size.width > 0)
-        .and_then(|size| {
-            let scale = window.scale_factor().ok().filter(|s| *s > 0.1)?;
-            Some(f64::from(size.width) / scale)
-        })
-        .unwrap_or(TRANSLATION_WINDOW_WIDTH);
-    let effective_min = TRANSLATION_WINDOW_MIN_WIDTH.min(work_logical_width).max(1.0);
-    current_logical_width.clamp(effective_min, work_logical_width)
-}
-
-fn apply_translation_window_bounds(
-    window: &WebviewWindow,
-    placement: FloatPlacement,
-    logical_width: f64,
-    logical_height: f64,
-) -> Result<(), String> {
-    let scale = placement.scale_factor.max(0.1);
-    let (frame_width, frame_height) = match (window.outer_size(), window.inner_size()) {
-        (Ok(outer), Ok(inner)) if outer.width > 0 && outer.height > 0 => (
-            outer.width.saturating_sub(inner.width),
-            outer.height.saturating_sub(inner.height),
-        ),
-        _ => (0, 0),
-    };
-    let target_outer_width = ((logical_width * scale).round().max(1.0) as u32 + frame_width)
-        .min(placement.work_width.max(1));
-    let target_outer_height = ((logical_height * scale).round().max(1.0) as u32 + frame_height)
-        .min(placement.work_height.max(1));
-    let target_inner_width = target_outer_width.saturating_sub(frame_width).max(1);
-    let target_inner_height = target_outer_height.saturating_sub(frame_height).max(1);
-    let position = translation_window_position(placement, target_outer_width, target_outer_height);
-    window
-        .set_size(Size::Physical(PhysicalSize::new(
-            target_inner_width,
-            target_inner_height,
-        )))
-        .map_err(|error| error.to_string())?;
-    window
-        .set_position(Position::Physical(PhysicalPosition::new(position.x, position.y)))
-        .map_err(|error| error.to_string())
-}
-
-fn compute_initial_translation_window_bounds(
-    window: &WebviewWindow,
-    placement: FloatPlacement,
-    source: &str,
-    provider_count: usize,
-    preferences: &UserPreferences,
-) -> (f64, f64) {
-    let scale = placement.scale_factor.max(0.1);
-    let work_logical_height = (f64::from(placement.work_height) / scale).floor().max(1.0);
-    let logical_width = resolve_translation_window_logical_width(window, placement);
-    let logical_height = estimate_initial_translation_window_height(
-        source,
-        provider_count,
-        preferences.source_font_size,
-        preferences.translation_font_size,
-        logical_width,
-        TRANSLATION_WINDOW_MIN_HEIGHT,
-        work_logical_height,
-    );
-    (logical_width, logical_height)
-}
-
-/// Computes a compact fallback translation window position from the float
-/// placement (used when showing a float-triggered error state).
-fn position_translation_window(window: &WebviewWindow, placement: FloatPlacement) -> Result<(), String> {
-    let logical_width = resolve_translation_window_logical_width(window, placement);
-    apply_translation_window_bounds(window, placement, logical_width, TRANSLATION_WINDOW_MIN_HEIGHT.max(240.0))
-}
-
-fn ensure_quick_translate_window_height(window: &WebviewWindow) {
-    let Ok(inner) = window.inner_size() else {
-        return;
-    };
-    let Ok(scale) = window.scale_factor() else {
-        return;
-    };
-    if scale <= 0.1 || f64::from(inner.height) / scale >= QUICK_TRANSLATE_MIN_HEIGHT - 1.0 {
-        return;
-    }
-    let current_width = (f64::from(inner.width) / scale).max(TRANSLATION_WINDOW_MIN_WIDTH);
-    let _ = fit_resizable_window(
-        window,
-        current_width,
-        QUICK_TRANSLATE_MIN_HEIGHT,
-        TRANSLATION_WINDOW_MIN_WIDTH,
-        TRANSLATION_WINDOW_MIN_HEIGHT,
-        false,
-    );
-}
-
 #[tauri::command]
 fn fit_translation_window_height(
     window: WebviewWindow,
@@ -716,53 +615,7 @@ fn fit_translation_window_height(
     if window.label() != "main" {
         return Err("Only the translation window can auto-fit its height.".into());
     }
-    if !desired_logical_height.is_finite() || desired_logical_height <= 0.0 {
-        return Ok(HeightFitResult {
-            resized: false,
-            reached_bottom: false,
-            target_outer_height: 0,
-        });
-    }
-    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
-        return Ok(HeightFitResult {
-            resized: false,
-            reached_bottom: false,
-            target_outer_height: 0,
-        });
-    }
-    let monitor = window
-        .current_monitor()
-        .map_err(|error| error.to_string())?
-        .or(window.primary_monitor().map_err(|error| error.to_string())?)
-        .ok_or_else(|| "No monitor is available for the translation window.".to_string())?;
-    let work = monitor.work_area();
-    let scale = monitor.scale_factor().max(0.1);
-    let position = window.outer_position().map_err(|error| error.to_string())?;
-    let outer = window.outer_size().map_err(|error| error.to_string())?;
-    let inner = window.inner_size().map_err(|error| error.to_string())?;
-    let frame_height = outer.height.saturating_sub(inner.height);
-    let desired_outer_height = (desired_logical_height * scale).round().max(1.0) as u32 + frame_height;
-    let min_outer_height = (TRANSLATION_WINDOW_MIN_HEIGHT * scale).round().max(1.0) as u32 + frame_height;
-
-    let result = compute_downward_fit_height(
-        outer.height,
-        position.y,
-        desired_outer_height,
-        min_outer_height,
-        work.position.y,
-        work.size.height,
-        allow_shrink,
-    );
-    if result.resized {
-        let target_inner_height = result.target_outer_height.saturating_sub(frame_height).max(1);
-        window
-            .set_size(Size::Physical(PhysicalSize::new(
-                inner.width.max(1),
-                target_inner_height,
-            )))
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(result)
+    fit_translation_window_height_for_window(&window, desired_logical_height, allow_shrink)
 }
 
 fn configure_translation_window(window: &WebviewWindow) -> Result<(), String> {
